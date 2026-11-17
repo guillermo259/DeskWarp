@@ -349,7 +349,12 @@ mod platform {
             })
             .expect("read shortcut arguments");
             assert_eq!(arguments, "--app-id=prueba");
-            assert_eq!(target, executable);
+            // The Windows shell may expand an 8.3 path such as RUNNER~1 to
+            // its long form; compare the resolved files instead of the text.
+            assert_eq!(
+                fs::canonicalize(&target).expect("resolve shortcut target"),
+                fs::canonicalize(&executable).expect("resolve expected executable")
+            );
             fs::remove_dir_all(root).unwrap();
         }
     }

@@ -6,6 +6,8 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ### Compatibilidad y compilación
 
+- Corregimos la prueba del acceso de Windows para resolver ambas rutas antes de compararlas; el runner de GitHub usa tanto nombres cortos como largos para una misma carpeta. El arreglo está pendiente de verificarse con una nueva ejecución en Windows.
+- Actualizamos las acciones de checkout, Node y subida de artefactos a sus versiones 6, que utilizan el runtime Node 24 de los runners actuales.
 - Adaptamos la prueba de creación, edición y borrado para usar rutas temporales propias en Linux y Windows, sin depender de variables XDG ni de los datos reales del usuario.
 - Añadimos la creación de accesos `.lnk` mediante las API nativas de Windows. Su compilación y comportamiento aún deben validarse en Windows; los iconos personalizados del acceso requieren formato `.ico`.
 - Ajustamos los accesos `.desktop` de Linux para conservar la ruta original de una AppImage y manejar caracteres especiales en la ruta del ejecutable.

@@ -73,7 +73,7 @@ El instalador Windows `.exe` todavía no se ha generado ni validado. Las builds 
 
 ### Compilación en GitHub Actions
 
-El flujo [Build Linux and Windows](.github/workflows/build.yml) prepara un paquete `.deb` de Linux y un instalador `.exe` de Windows desde el mismo commit. Se ejecuta manualmente desde **Actions**, y también al subir cambios o abrir una solicitud de cambios hacia `main` o `develop`. Cada trabajo ejecuta las pruebas Rust y guarda su paquete con un SHA-256 como artefacto durante 14 días. El flujo todavía necesita ejecutarse en GitHub para confirmar que ambas builds funcionan.
+El flujo [Build Linux and Windows](.github/workflows/build.yml) prepara un paquete `.deb` de Linux y un instalador `.exe` de Windows desde el mismo commit. Se ejecuta al subir cambios o abrir una solicitud de cambios hacia `main` o `develop`. También se puede iniciar manualmente desde **Actions** cuando el archivo del flujo está presente en la rama predeterminada del repositorio. Cada trabajo ejecuta las pruebas Rust y guarda su paquete con un SHA-256 como artefacto durante 14 días. La primera ejecución generó el paquete Linux; la compilación de Windows sigue pendiente de confirmarse.
 
 ## Dónde se guardan los datos
 

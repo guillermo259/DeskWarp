@@ -15,8 +15,8 @@ jobs:
     name: Linux x64 (.deb)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -33,7 +33,7 @@ jobs:
         run: npm run tauri:build -- --bundles deb --ci
       - name: Record checksum
         run: sha256sum src-tauri/target/release/bundle/deb/*.deb > SHA256SUMS-linux.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: deskwarp-linux-x64
           path: |
@@ -46,8 +46,8 @@ jobs:
     name: Windows x64 (.exe)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
           cache: npm
@@ -67,7 +67,7 @@ jobs:
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
             "{0}  {1}" -f $hash, $_.Name
           } | Set-Content -Encoding ascii SHA256SUMS-windows.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: deskwarp-windows-x64
           path: |
