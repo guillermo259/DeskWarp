@@ -4,6 +4,16 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ## [Unreleased] — 2026-11-17
 
+### Compatibilidad y compilación
+
+- Corregimos la prueba del acceso de Windows para resolver ambas rutas antes de compararlas; el runner de GitHub usa tanto nombres cortos como largos para una misma carpeta. El arreglo está pendiente de verificarse con una nueva ejecución en Windows.
+- Actualizamos las acciones de checkout, Node y subida de artefactos a sus versiones 6, que utilizan el runtime Node 24 de los runners actuales.
+- Adaptamos la prueba de creación, edición y borrado para usar rutas temporales propias en Linux y Windows, sin depender de variables XDG ni de los datos reales del usuario.
+- Añadimos la creación de accesos `.lnk` mediante las API nativas de Windows. Su compilación y comportamiento aún deben validarse en Windows; los iconos personalizados del acceso requieren formato `.ico`.
+- Ajustamos los accesos `.desktop` de Linux para conservar la ruta original de una AppImage y manejar caracteres especiales en la ruta del ejecutable.
+- Añadimos la configuración del instalador NSIS para el usuario actual y un flujo de GitHub Actions para generar un `.deb` Linux y un `.exe` Windows con sus checksums.
+- Generamos el paquete Linux `DeskWarp_0.1.0_amd64.deb`; en este entorno pasaron la compilación del frontend y 15 pruebas Rust. La instalación y el recorrido visual siguen pendientes.
+
 ### Documentación
 
 - Revisamos el código y los documentos existentes para distinguir las funciones implementadas de las que ya cuentan con validación nativa.
@@ -15,7 +25,7 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 ### Pendiente
 
 - No se generó ni se validó un instalador Windows en esta actualización.
-- No se añadieron cambios funcionales al código de la aplicación.
+- El flujo de GitHub Actions aún no se ha ejecutado y los accesos de Windows aún no se han validado en ese sistema.
 - La siguiente etapa es compilar una versión Linux y Windows desde la misma fuente, probar ambas y corregir los bloqueantes reportados.
 
 ## Base existente — versión 0.1.0

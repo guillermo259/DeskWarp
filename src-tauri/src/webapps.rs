@@ -122,7 +122,7 @@ fn starts_with_svg(bytes: &[u8]) -> bool {
     lower.starts_with("<svg") || (lower.starts_with("<?xml") && lower.contains("<svg"))
 }
 
-async fn download_icon(source: &str, id: &str) -> Result<String, String> {
+async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<String, String> {
     let parsed = Url::parse(source).map_err(|_| "La URL del icono no es válida.".to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err("El icono debe usar http o https.".to_string());
@@ -160,8 +160,7 @@ async fn download_icon(source: &str, id: &str) -> Result<String, String> {
 
     let extension = icon_extension(&content_type, &bytes)
         .ok_or_else(|| "Formato de icono no compatible.".to_string())?;
-    let directory = paths::icons_dir()?;
-    fs::create_dir_all(&directory)
+    fs::create_dir_all(directory)
         .map_err(|error| format!("No se pudo crear la carpeta de iconos: {error}"))?;
     let path = directory.join(format!("{}.{}", sanitize_token(id), extension));
     fs::write(&path, &bytes).map_err(|error| format!("No se pudo guardar el icono: {error}"))?;
@@ -169,12 +168,16 @@ async fn download_icon(source: &str, id: &str) -> Result<String, String> {
     Ok(path.to_string_lossy().to_string())
 }
 
-fn remove_icon(path: &str) {
+fn remove_icon_from(path: &str, directory: &Path) {
     let candidate = Path::new(path);
+    if candidate.starts_with(directory) {
+        let _ = fs::remove_file(candidate);
+    }
+}
+
+fn remove_icon(path: &str) {
     if let Ok(directory) = paths::icons_dir() {
-        if candidate.starts_with(&directory) {
-            let _ = fs::remove_file(candidate);
-        }
+        remove_icon_from(path, &directory);
     }
 }
 
@@ -260,13 +263,23 @@ pub fn list_webapps() -> Result<Vec<WebAppConfig>, String> {
 
 #[tauri::command]
 pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
+    let apps_file = paths::apps_file()?;
+    let icons_dir = paths::icons_dir()?;
+    save_webapp_to(input, &apps_file, &icons_dir).await
+}
+
+async fn save_webapp_to(
+    input: WebAppInput,
+    apps_file: &Path,
+    icons_dir: &Path,
+) -> Result<WebAppConfig, String> {
     let name = input.name.trim().to_string();
     if name.is_empty() {
         return Err("El nombre de la aplicación es obligatorio.".to_string());
     }
 
     let url = metadata::normalize_and_validate(&input.url)?.to_string();
-    let mut apps = store::load_all()?;
+    let mut apps = store::load_from(apps_file);
 
     let existing_index = input
         .id
@@ -289,9 +302,7 @@ pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
 
     let mut icon_path = input.icon_path.unwrap_or_default();
     if !icon_path.is_empty() {
-        let within_icons = paths::icons_dir()
-            .map(|directory| Path::new(&icon_path).starts_with(directory))
-            .unwrap_or(false);
+        let within_icons = Path::new(&icon_path).starts_with(icons_dir);
         if !within_icons || !Path::new(&icon_path).is_file() {
             icon_path.clear();
         }
@@ -303,7 +314,7 @@ pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
             .map(str::trim)
             .filter(|source| !source.is_empty())
         {
-            if let Ok(downloaded) = download_icon(source, &id).await {
+            if let Ok(downloaded) = download_icon(source, &id, icons_dir).await {
                 icon_path = downloaded;
             }
         }
@@ -339,11 +350,11 @@ pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
         apps.push(config.clone());
     }
     apps.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-    store::save_all(&apps)?;
+    store::save_to(apps_file, &apps)?;
 
     if let Some(previous) = previous {
         if !previous.icon_path.is_empty() && previous.icon_path != config.icon_path {
-            remove_icon(&previous.icon_path);
+            remove_icon_from(&previous.icon_path, icons_dir);
         }
     }
 
@@ -351,12 +362,16 @@ pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
 }
 
 fn remove_webapp_record(id: &str) -> Result<Option<WebAppConfig>, String> {
-    let mut apps = store::load_all()?;
+    remove_webapp_record_from(id, &paths::apps_file()?)
+}
+
+fn remove_webapp_record_from(id: &str, apps_file: &Path) -> Result<Option<WebAppConfig>, String> {
+    let mut apps = store::load_from(apps_file);
     let Some(index) = apps.iter().position(|app| app.id == id) else {
         return Ok(None);
     };
     let removed = apps.remove(index);
-    store::save_all(&apps)?;
+    store::save_to(apps_file, &apps)?;
     Ok(Some(removed))
 }
 
@@ -454,15 +469,12 @@ pub fn open_data_dir() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsString;
 
-    struct XdgSandbox {
+    struct TestSandbox {
         root: PathBuf,
-        config: Option<OsString>,
-        data: Option<OsString>,
     }
 
-    impl XdgSandbox {
+    impl TestSandbox {
         fn new(label: &str) -> Self {
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -470,31 +482,13 @@ mod tests {
                 .unwrap_or(0);
             let root = std::env::temp_dir()
                 .join(format!("deskwarp-{label}-{}-{stamp}", std::process::id()));
-            let _ = fs::remove_dir_all(&root);
-            fs::create_dir_all(&root).expect("sandbox root");
-
-            let config = std::env::var_os("XDG_CONFIG_HOME");
-            let data = std::env::var_os("XDG_DATA_HOME");
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-            std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            paths::ensure().expect("test XDG dirs");
-
-            Self { root, config, data }
+            fs::create_dir(&root).expect("sandbox root");
+            Self { root }
         }
     }
 
-    impl Drop for XdgSandbox {
+    impl Drop for TestSandbox {
         fn drop(&mut self) {
-            if let Some(value) = &self.config {
-                std::env::set_var("XDG_CONFIG_HOME", value);
-            } else {
-                std::env::remove_var("XDG_CONFIG_HOME");
-            }
-            if let Some(value) = &self.data {
-                std::env::set_var("XDG_DATA_HOME", value);
-            } else {
-                std::env::remove_var("XDG_DATA_HOME");
-            }
             let _ = fs::remove_dir_all(&self.root);
         }
     }
@@ -514,27 +508,33 @@ mod tests {
 
     #[test]
     fn phase1_create_edit_reload_delete() {
-        let _sandbox = XdgSandbox::new("phase1");
+        let sandbox = TestSandbox::new("phase1");
+        let apps_file = sandbox.root.join("config/apps.json");
+        let icons_dir = sandbox.root.join("data/icons");
 
-        let created = tauri::async_runtime::block_on(save_webapp(test_input(
-            "Phase1 Local",
-            "http://127.0.0.1:18080/",
-            None,
-        )))
+        let created = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Phase1 Local", "http://127.0.0.1:18080/", None),
+            &apps_file,
+            &icons_dir,
+        ))
         .expect("create");
         assert_eq!(created.id, "phase1-local");
         assert_eq!(created.name, "Phase1 Local");
         assert_eq!(created.url, "http://127.0.0.1:18080/");
 
-        let listed = list_webapps().expect("list after create");
+        let listed = store::load_from(&apps_file);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, created.id);
 
-        let edited = tauri::async_runtime::block_on(save_webapp(test_input(
-            "Phase1 Editada",
-            "https://example.com/edited",
-            Some(&created.id),
-        )))
+        let edited = tauri::async_runtime::block_on(save_webapp_to(
+            test_input(
+                "Phase1 Editada",
+                "https://example.com/edited",
+                Some(&created.id),
+            ),
+            &apps_file,
+            &icons_dir,
+        ))
         .expect("edit");
         assert_eq!(edited.id, created.id);
         assert_eq!(edited.created_at, created.created_at);
@@ -542,17 +542,17 @@ mod tests {
         assert_eq!(edited.name, "Phase1 Editada");
         assert_eq!(edited.url, "https://example.com/edited");
 
-        let reloaded = list_webapps().expect("reload from disk");
+        let reloaded = store::load_from(&apps_file);
         assert_eq!(reloaded.len(), 1);
         assert_eq!(reloaded[0].name, "Phase1 Editada");
         assert_eq!(reloaded[0].url, "https://example.com/edited");
 
-        let removed = remove_webapp_record(&edited.id)
+        let removed = remove_webapp_record_from(&edited.id, &apps_file)
             .expect("delete")
             .expect("existing app");
         assert_eq!(removed.id, edited.id);
-        assert!(list_webapps().expect("list after delete").is_empty());
-        assert!(remove_webapp_record(&edited.id)
+        assert!(store::load_from(&apps_file).is_empty());
+        assert!(remove_webapp_record_from(&edited.id, &apps_file)
             .expect("idempotent delete")
             .is_none());
     }

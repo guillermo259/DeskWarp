@@ -40,10 +40,6 @@ pub fn save_to(path: &Path, apps: &[WebAppConfig]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn save_all(apps: &[WebAppConfig]) -> Result<(), String> {
-    save_to(&paths::apps_file()?, apps)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

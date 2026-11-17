@@ -6,7 +6,7 @@ DeskWarp convierte sitios web en aplicaciones de escritorio independientes. Cada
 
 DeskWarp está en desarrollo. El MVP se validará en **Linux y Windows** usando la misma versión: el propietario del proyecto probará Linux y un amigo probará Windows.
 
-El código ya incluye el dashboard, la gestión de WebApps, la detección de título e icono, los perfiles por aplicación y el lanzamiento independiente. La experiencia de Linux tiene pruebas registradas; el build de Windows y el instalador `.exe` aún deben generarse y probarse. En Windows todavía falta implementar y validar el acceso directo nativo `.lnk`.
+El código ya incluye el dashboard, la gestión de WebApps, la detección de título e icono, los perfiles por aplicación y el lanzamiento independiente. La experiencia de Linux tiene pruebas registradas; la compilación de Windows, su instalador `.exe` y el acceso directo nativo `.lnk` aún deben validarse en Windows.
 
 Los resultados existentes y las tareas pendientes están en el [informe de QA](.documents/QA_FASE1_E2E.md) y el [roadmap de métricas y validación](.documents/ROADMAP_QA_METRICAS_DESKWARP.md). La última QA documentada (11/11/2026) registra 14 pruebas Rust aprobadas y pruebas de interfaz en navegador; la edición y el borrado desde la UI nativa aún no estaban verificados. También queda por reproducir una pantalla blanca observada en X11/XWayland.
 
@@ -16,7 +16,7 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Detectar el título y el favicon de un sitio y elegir un icono personalizado.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
-- Crear accesos `.desktop` en Linux y lanzar una WebApp con `--app-id=<id>`.
+- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. La implementación de Windows está pendiente de validación nativa.
 
 El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
 
@@ -71,6 +71,10 @@ La compilación de Windows debe ejecutarse en un equipo Windows o en un runner d
 
 El instalador Windows `.exe` todavía no se ha generado ni validado. Las builds de prueba podrían mostrar un aviso de SmartScreen si no están firmadas.
 
+### Compilación en GitHub Actions
+
+El flujo [Build Linux and Windows](.github/workflows/build.yml) prepara un paquete `.deb` de Linux y un instalador `.exe` de Windows desde el mismo commit. Se ejecuta al subir cambios o abrir una solicitud de cambios hacia `main` o `develop`. También se puede iniciar manualmente desde **Actions** cuando el archivo del flujo está presente en la rama predeterminada del repositorio. Cada trabajo ejecuta las pruebas Rust y guarda su paquete con un SHA-256 como artefacto durante 14 días. La primera ejecución generó el paquete Linux; la compilación de Windows sigue pendiente de confirmarse.
+
 ## Dónde se guardan los datos
 
 La configuración y los perfiles se guardan localmente, en directorios determinados por el sistema operativo:
@@ -80,9 +84,11 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 | Configuración | `~/.config/deskwarp/apps.json` | `%APPDATA%\deskwarp\apps.json` |
 | Perfiles | `~/.local/share/deskwarp/profiles/<id>` | `%APPDATA%\deskwarp\profiles\<id>` |
 | Iconos | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
-| Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | El acceso `.lnk` está pendiente de implementación y validación |
+| Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | Carpeta `DeskWarp` dentro del menú Inicio del usuario; pendiente de validación nativa |
 
 Eliminar una WebApp quita su configuración y su icono. El perfil se conserva; su eliminación y la prevención de reutilizar sesiones antiguas están descritas como tareas en el roadmap.
+
+En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. Actualizar o eliminar los accesos ya creados al editar o borrar una WebApp sigue pendiente.
 
 ## Pruebas manuales
 

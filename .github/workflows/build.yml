@@ -1,0 +1,77 @@
+name: Build Linux and Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux x64 (.deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config patchelf desktop-file-utils
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build the Linux package
+        run: npm run tauri:build -- --bundles deb --ci
+      - name: Record checksum
+        run: sha256sum src-tauri/target/release/bundle/deb/*.deb > SHA256SUMS-linux.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: deskwarp-linux-x64
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows x64 (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Run Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build the Windows installer
+        run: npm run tauri:build -- --bundles nsis --ci
+      - name: Record checksum
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($installers.Count -eq 0) { throw 'Windows installer was not generated.' }
+          $installers | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+            "{0}  {1}" -f $hash, $_.Name
+          } | Set-Content -Encoding ascii SHA256SUMS-windows.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: deskwarp-windows-x64
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 14
