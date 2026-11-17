@@ -636,6 +636,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "url",
+ "windows",
 ]
 
 [[package]]
