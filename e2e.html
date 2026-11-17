@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0E0F12" />
+    <title>DeskWarp E2E</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        background: #0e0f12;
+      }
+    </style>
+  </head>
+  <body class="h-full">
+    <div id="root" class="h-full"></div>
+    <script>
+      (() => {
+        const STORAGE_KEY = 'deskwarp:e2e:apps';
+        let apps = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+        const persist = () => localStorage.setItem(STORAGE_KEY, JSON.stringify(apps));
+        const now = () => Date.now();
+        const slugify = (value) => {
+          const slug = value
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 48);
+          return slug || 'webapp';
+        };
+
+        const invoke = async (cmd, args = {}) => {
+          switch (cmd) {
+            case 'list_webapps':
+              return [...apps];
+            case 'save_webapp': {
+              const input = args.input;
+              const id = input.id || slugify(input.name);
+              const previous = apps.find((app) => app.id === id);
+              const config = {
+                id,
+                name: input.name.trim(),
+                url: input.url,
+                iconPath: input.iconPath || '',
+                userAgent: input.userAgent || null,
+                injectCss: input.injectCss || null,
+                injectJs: input.injectJs || null,
+                minimizeToTray: previous?.minimizeToTray ?? false,
+                enableNotifications: previous?.enableNotifications ?? false,
+                createdAt: previous?.createdAt ?? now(),
+                updatedAt: now(),
+              };
+              apps = [...apps.filter((app) => app.id !== id), config].sort(
+                (left, right) => right.updatedAt - left.updatedAt,
+              );
+              persist();
+              return config;
+            }
+            case 'delete_webapp':
+              apps = apps.filter((app) => app.id !== args.id);
+              persist();
+              return null;
+            case 'launch_webapp':
+              window.__E2E_LAUNCHED__ = args.id;
+              return null;
+            case 'fetch_site_metadata':
+              return { title: 'E2E Local', iconUrl: null, warning: null };
+            case 'create_desktop_shortcut':
+              return '/tmp/deskwarp-e2e.desktop';
+            case 'open_data_dir':
+              return null;
+            case 'import_icon':
+              return '/tmp/deskwarp-e2e-icon.png';
+            case 'plugin:dialog|open':
+              return null;
+            default:
+              throw new Error(`Comando no simulado: ${cmd}`);
+          }
+        };
+
+        window.__TAURI_INTERNALS__ = {
+          invoke,
+          transformCallback: () => 0,
+          unregisterCallback: () => {},
+          convertFileSrc: (path) => path,
+        };
+        window.isTauri = true;
+        window.__E2E_RESET__ = () => {
+          apps = [];
+          localStorage.removeItem(STORAGE_KEY);
+          window.__E2E_LAUNCHED__ = null;
+        };
+        window.__E2E_GET_APPS__ = () => [...apps];
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
