@@ -16,7 +16,7 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Detectar el título y el favicon de un sitio y elegir un icono personalizado.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
-- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. La implementación de Windows está pendiente de validación nativa.
+- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
 
 El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
 
@@ -86,9 +86,9 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 | Iconos | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
 | Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | Carpeta `DeskWarp` dentro del menú Inicio del usuario; pendiente de validación nativa |
 
-Eliminar una WebApp quita su configuración y su icono. El perfil se conserva; su eliminación y la prevención de reutilizar sesiones antiguas están descritas como tareas en el roadmap.
+Eliminar una WebApp quita su configuración, su icono, su acceso directo y su perfil de navegación (`profiles/<id>`), de modo que una WebApp nueva no hereda cookies ni sesiones antiguas.
 
-En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. Actualizar o eliminar los accesos ya creados al editar o borrar una WebApp sigue pendiente.
+En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. La actualización y la eliminación de los accesos ya creados están implementadas y pendientes de validación nativa en Windows.
 
 ## Pruebas manuales
 

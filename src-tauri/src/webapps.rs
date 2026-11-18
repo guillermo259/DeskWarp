@@ -265,7 +265,14 @@ pub fn list_webapps() -> Result<Vec<WebAppConfig>, String> {
 pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
     let apps_file = paths::apps_file()?;
     let icons_dir = paths::icons_dir()?;
-    save_webapp_to(input, &apps_file, &icons_dir).await
+    let config = save_webapp_to(input, &apps_file, &icons_dir).await?;
+
+    // Editar no crea accesos directos nuevos: solo actualiza el que ya exista.
+    if let Err(error) = shortcuts::sync(&config) {
+        eprintln!("DeskWarp: no se pudo actualizar el acceso directo: {error}");
+    }
+
+    Ok(config)
 }
 
 async fn save_webapp_to(
@@ -281,24 +288,25 @@ async fn save_webapp_to(
     let url = metadata::normalize_and_validate(&input.url)?.to_string();
     let mut apps = store::load_from(apps_file);
 
-    let existing_index = input
+    // Normalizar antes de buscar: un id con mayúsculas o con caracteres
+    // descartados debe editar la WebApp existente en lugar de duplicarla.
+    let requested_id = input
         .id
-        .as_ref()
-        .and_then(|id| apps.iter().position(|app| &app.id == id));
-    let previous = existing_index.map(|index| apps[index].clone());
-
-    let id = match input
-        .id
-        .as_ref()
-        .map(|id| id.trim())
+        .as_deref()
+        .map(str::trim)
         .filter(|id| !id.is_empty())
-    {
-        Some(id) => sanitize_token(id),
+        .map(sanitize_token);
+
+    let id = match requested_id {
+        Some(id) if id.is_empty() => {
+            return Err("No se pudo generar un identificador para la aplicación.".to_string())
+        }
+        Some(id) => id,
         None => unique_id(&slugify(&name), &apps),
     };
-    if id.is_empty() {
-        return Err("No se pudo generar un identificador para la aplicación.".to_string());
-    }
+
+    let existing_index = apps.iter().position(|app| app.id == id);
+    let previous = existing_index.map(|index| apps[index].clone());
 
     let mut icon_path = input.icon_path.unwrap_or_default();
     if !icon_path.is_empty() {
@@ -381,14 +389,51 @@ pub fn delete_webapp(app: AppHandle, id: String) -> Result<(), String> {
         return Ok(());
     };
 
-    if let Some(window) = app.get_webview_window(&format!("webapp_{}", removed.id)) {
+    let label = format!("webapp_{}", removed.id);
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
+    }
+    if let Err(error) = shortcuts::remove(&removed.id) {
+        eprintln!("DeskWarp: no se pudo eliminar el acceso directo: {error}");
     }
     if !removed.icon_path.is_empty() {
         remove_icon(&removed.icon_path);
     }
+    if let Ok(profiles) = paths::profiles_dir() {
+        schedule_profile_removal(app, label, profiles, removed.id);
+    }
 
     Ok(())
+}
+
+/// Borra `profiles/<id>` sin tocar nada fuera de la carpeta de perfiles.
+fn remove_profile_dir(profiles: &Path, id: &str) -> Result<(), String> {
+    if id.is_empty() || sanitize_token(id) != id {
+        return Err("El identificador de la aplicación no es válido.".to_string());
+    }
+
+    match fs::remove_dir_all(profiles.join(id)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("No se pudo borrar el perfil: {error}")),
+    }
+}
+
+/// WebKit reescribe la caché del perfil mientras la ventana se cierra, así que
+/// esperamos a que la ventana desaparezca antes de borrar el directorio.
+fn schedule_profile_removal(app: AppHandle, label: String, profiles: PathBuf, id: String) {
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            if app.get_webview_window(&label).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        if let Err(error) = remove_profile_dir(&profiles, &id) {
+            eprintln!("DeskWarp: no se pudo borrar el perfil de la WebApp: {error}");
+        }
+    });
 }
 
 #[tauri::command]
@@ -582,5 +627,68 @@ mod tests {
 
         assert_eq!(unique_id("correo", &apps), "correo-2");
         assert_eq!(unique_id("otra", &apps), "otra");
+    }
+
+    #[test]
+    fn sanitized_ids_edit_the_existing_webapp() {
+        let sandbox = TestSandbox::new("edit-id");
+        let apps_file = sandbox.root.join("config/apps.json");
+        let icons_dir = sandbox.root.join("data/icons");
+
+        let created = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo", "https://example.com/", None),
+            &apps_file,
+            &icons_dir,
+        ))
+        .expect("create");
+        assert_eq!(created.id, "correo");
+
+        let edited = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo Web", "https://example.com/mail", Some("CORREO")),
+            &apps_file,
+            &icons_dir,
+        ))
+        .expect("edit with a normalized id");
+        assert_eq!(edited.id, "correo");
+        assert_eq!(edited.created_at, created.created_at);
+
+        let stored = store::load_from(&apps_file);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].id, "correo");
+        assert_eq!(stored[0].name, "Correo Web");
+    }
+
+    #[test]
+    fn rejects_ids_that_normalize_to_nothing() {
+        let sandbox = TestSandbox::new("empty-id");
+        let apps_file = sandbox.root.join("config/apps.json");
+        let icons_dir = sandbox.root.join("data/icons");
+
+        let result = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo", "https://example.com/", Some("###")),
+            &apps_file,
+            &icons_dir,
+        ));
+
+        assert!(result.is_err());
+        assert!(store::load_from(&apps_file).is_empty());
+    }
+
+    #[test]
+    fn removes_the_profile_directory_of_a_deleted_webapp() {
+        let sandbox = TestSandbox::new("profile");
+        let profiles = sandbox.root.join("data/profiles");
+        let cache = profiles.join("correo/cache");
+        fs::create_dir_all(&cache).expect("profile cache");
+        fs::write(cache.join("datos"), b"sesion").expect("profile data");
+
+        remove_profile_dir(&profiles, "correo").expect("remove profile");
+        assert!(!profiles.join("correo").exists());
+        remove_profile_dir(&profiles, "correo").expect("idempotent remove");
+
+        // Un identificador vacío o sin normalizar no puede borrar otros perfiles.
+        assert!(remove_profile_dir(&profiles, "").is_err());
+        assert!(remove_profile_dir(&profiles, "CORREO").is_err());
+        assert!(profiles.is_dir());
     }
 }

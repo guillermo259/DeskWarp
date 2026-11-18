@@ -14,6 +14,13 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 - Añadimos la configuración del instalador NSIS para el usuario actual y un flujo de GitHub Actions para generar un `.deb` Linux y un `.exe` Windows con sus checksums.
 - Generamos el paquete Linux `DeskWarp_0.1.0_amd64.deb`; en este entorno pasaron la compilación del frontend y 15 pruebas Rust. La instalación y el recorrido visual siguen pendientes.
 
+### Correcciones de WebApps y accesos
+
+- Actualizamos el acceso directo existente al editar una WebApp, incluido el renombrado del archivo `.lnk` en Windows, y lo eliminamos al borrar la WebApp.
+- Normalizamos el identificador antes de buscar la WebApp existente; editar con mayúsculas o con caracteres descartados ya no crea una segunda entrada con el mismo id.
+- Borrar una WebApp elimina también su perfil de navegación (`profiles/<id>`) después de cerrar la ventana, para que una WebApp nueva no reutilice cookies ni sesiones antiguas.
+- Añadimos pruebas Rust para la actualización y eliminación de accesos directos, la normalización del id y el borrado del perfil.
+
 ### Documentación
 
 - Revisamos el código y los documentos existentes para distinguir las funciones implementadas de las que ya cuentan con validación nativa.
