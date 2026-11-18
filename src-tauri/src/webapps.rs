@@ -392,7 +392,8 @@ pub fn delete_webapp(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
+    // Creating a WebView2 window in a synchronous command can deadlock on Windows.
     launch_by_id(&app, &id)
 }
 

@@ -6,6 +6,7 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ### Compatibilidad y compilación
 
+- Cambiamos la apertura de WebApps desde el dashboard a un comando asíncrono para evitar un posible bloqueo de WebView2 en Windows. Pendiente de confirmación con una prueba en Windows.
 - Corregimos la prueba del acceso de Windows para resolver ambas rutas antes de compararlas; el runner de GitHub usa tanto nombres cortos como largos para una misma carpeta. El arreglo está pendiente de verificarse con una nueva ejecución en Windows.
 - Actualizamos las acciones de checkout, Node y subida de artefactos a sus versiones 6, que utilizan el runtime Node 24 de los runners actuales.
 - Adaptamos la prueba de creación, edición y borrado para usar rutas temporales propias en Linux y Windows, sin depender de variables XDG ni de los datos reales del usuario.
