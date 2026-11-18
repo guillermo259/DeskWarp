@@ -294,20 +294,29 @@ fn external_link_guard(app_host: &str) -> String {
 const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
 const ERROR_OVERLAY_ID: &str = "deskwarp-error";
 const ERROR_OVERLAY: &str = include_str!("error_overlay.js");
-const REMOVE_ERROR_OVERLAY: &str = r#"(function () {
-  var overlay = document.getElementById("deskwarp-error");
-  if (overlay) overlay.remove();
-})();"#;
 
 fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
 fn error_overlay_script(name: &str, url: &str) -> String {
-    ERROR_OVERLAY
-        .replace("__OVERLAY_ID__", ERROR_OVERLAY_ID)
-        .replace("__APP_NAME__", &json_string(name))
-        .replace("__APP_URL__", &json_string(url))
+    // Los valores van en una configuración aparte para que un nombre con
+    // marcas de plantilla no pueda alterar el script.
+    format!(
+        "window.__deskwarpErrorConfig = {{ id: {}, name: {}, url: {} }};\n{ERROR_OVERLAY}",
+        json_string(ERROR_OVERLAY_ID),
+        json_string(name),
+        json_string(url)
+    )
+}
+
+fn remove_error_overlay_script() -> String {
+    format!(
+        r#"(function () {{
+  var overlay = document.getElementById("{ERROR_OVERLAY_ID}");
+  if (overlay) overlay.remove();
+}})();"#
+    )
 }
 
 fn downloads_dir(app: &AppHandle) -> PathBuf {
@@ -334,7 +343,7 @@ fn download_destination(dir: &Path, url: &Url) -> PathBuf {
             }
         })
         .collect();
-    let cleaned = cleaned.trim_start_matches('.').trim_end_matches('.');
+    let cleaned = cleaned.trim_matches('.');
     let base = if cleaned.is_empty() {
         "descarga".to_string()
     } else {
@@ -358,7 +367,7 @@ fn download_destination(dir: &Path, url: &Url) -> PathBuf {
             return candidate;
         }
     }
-    dir.join(&base)
+    dir.join(format!("{stem}-{}{extension}", now_ms()))
 }
 
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
@@ -372,8 +381,8 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let url = metadata::normalize_and_validate(&config.url)?;
     let app_host = url.host_str().unwrap_or_default().to_string();
     let guard = external_link_guard(&app_host);
-    let target = url.as_str().to_string();
-    let overlay = error_overlay_script(&config.name, &target);
+    let app_url = url.as_str().to_string();
+    let overlay = error_overlay_script(&config.name, &app_url);
     let downloads = downloads_dir(app);
     let loaded = Arc::new(AtomicBool::new(false));
     let showing_error = Arc::new(AtomicBool::new(false));
@@ -397,12 +406,10 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
                 true
             }
             DownloadEvent::Finished { url, path, success } => {
-                match (success, path) {
-                    (true, Some(path)) => {
-                        eprintln!("DeskWarp: descarga guardada en {}", path.display())
-                    }
-                    (false, _) => eprintln!("DeskWarp: la descarga de {url} falló"),
-                    _ => (),
+                if !success {
+                    eprintln!("DeskWarp: la descarga de {url} falló");
+                } else if let Some(path) = path {
+                    eprintln!("DeskWarp: descarga guardada en {}", path.display());
                 }
                 true
             }
@@ -417,7 +424,7 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
                 }
                 loaded.store(true, Ordering::Relaxed);
                 if showing_error.swap(false, Ordering::Relaxed) {
-                    let _ = window.eval(REMOVE_ERROR_OVERLAY);
+                    let _ = window.eval(&remove_error_overlay_script());
                 }
             }
         })
@@ -459,6 +466,17 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let window = builder
         .build()
         .map_err(|error| format!("No se pudo abrir la ventana: {error}"))?;
+
+    // Al cerrar la ventana el aviso ya no tiene sentido; se marca como cargada
+    // para que el vigilante no evalúe nada en un webview destruido.
+    {
+        let loaded = Arc::clone(&loaded);
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                loaded.store(true, Ordering::Relaxed);
+            }
+        });
+    }
 
     // Si la ventana sigue sin cargar pasado el tiempo de espera, mostramos una
     // página con reintentar y abrir en el navegador. Si el sitio termina de
@@ -1030,12 +1048,15 @@ mod tests {
     #[test]
     fn the_error_overlay_escapes_the_app_name() {
         let script = error_overlay_script("Correo \"raro\"", "https://example.com/a?b=1");
-        assert!(script.contains(ERROR_OVERLAY_ID));
-        assert!(script.contains(r#""Correo \"raro\"""#));
-        assert!(script.contains(r#""https://example.com/a?b=1""#));
-        assert!(!script.contains("__APP_NAME__"));
-        assert!(!script.contains("__APP_URL__"));
-        assert!(REMOVE_ERROR_OVERLAY.contains(ERROR_OVERLAY_ID));
+        assert!(script.contains(r#"id: "deskwarp-error""#));
+        assert!(script.contains(r#"name: "Correo \"raro\""#));
+        assert!(script.contains(r#"url: "https://example.com/a?b=1""#));
+        assert!(remove_error_overlay_script().contains(ERROR_OVERLAY_ID));
+
+        // Un nombre con marcas de plantilla no puede cambiar el script.
+        let tricky = error_overlay_script("__APP_URL__", "https://example.com/");
+        assert!(tricky.contains(r#"name: "__APP_URL__""#));
+        assert!(tricky.contains(r#"url: "https://example.com/""#));
     }
 
     #[test]
