@@ -30,6 +30,7 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ### Documentación
 
+- Documentamos en el README qué ocurre con los popups y los enlaces externos, incluida la diferencia de contexto entre Linux y Windows.
 - Revisamos el código y los documentos existentes para distinguir las funciones implementadas de las que ya cuentan con validación nativa.
 - Acordamos el objetivo del MVP en Linux y Windows: el propietario del proyecto prueba Linux y su amigo prueba Windows sobre la misma versión.
 - Preparamos el [roadmap de cierre del MVP](.documents/ROADMAP_MVP_LINUX_WINDOWS.md), con fases, tareas pendientes, criterios de aceptación y el plan para generar el instalador Windows `.exe`.

@@ -17,6 +17,7 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
 - Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
+- Abrir las ventanas nuevas de un sitio dentro de la app o en el navegador según el dominio y el flujo de inicio de sesión.
 
 El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
 
@@ -89,6 +90,28 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 Eliminar una WebApp quita su configuración, su icono, su acceso directo y su perfil de navegación (`profiles/<id>`), de modo que una WebApp nueva no hereda cookies ni sesiones antiguas.
 
 En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. La actualización y la eliminación de los accesos ya creados están implementadas y pendientes de validación nativa en Windows.
+
+## Popups y enlaces externos
+
+Cuando un sitio abre una ventana nueva (`window.open`, enlaces con `target="_blank"`), DeskWarp decide dónde mostrarla:
+
+| Caso | Dónde se abre |
+|---|---|
+| El mismo dominio de la WebApp o un subdominio | Dentro de la app, en una ventana nueva |
+| `about:blank` (los flujos de OAuth suelen abrir primero una ventana vacía) | Dentro de la app |
+| Inicio de sesión de Google, Microsoft o Apple | Dentro de la app |
+| Cualquier otro dominio | En el navegador del sistema |
+
+Los inicios de sesión se quedan dentro de la app porque necesitan conservar `window.opener` para devolver el token; si se abrieran en el navegador, el login terminaría fuera y la WebApp seguiría sin sesión.
+
+Los enlaces que no piden una ventana nueva siguen navegando dentro de la WebApp, igual que antes. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
+
+### Qué esperar en cada sistema
+
+- **Windows (WebView2):** al permitir la ventana nueva, WebView2 la abre con el mismo entorno que la WebApp. Lo esperado es que comparta el perfil y la sesión, pero está pendiente de validación nativa: al probar, anota si el popup de login reutiliza las cuentas ya abiertas o las vuelve a pedir.
+- **Linux (WebKitGTK):** los popups se crean con el contexto por defecto de WebKit, **no** con el `data_directory` de la WebApp. Al probar, esto significa que:
+  - El popup no comparte cookies ni sesión con la ventana principal, así que puede pedir las credenciales otra vez aunque ya estuvieras dentro.
+  - Dos WebApps del mismo sitio podrían compartir cookies **entre sus popups** (nunca en sus ventanas principales). Es una limitación de wry 0.57; la ventana principal de cada WebApp sigue usando su perfil aislado.
 
 ## Pruebas manuales
 
