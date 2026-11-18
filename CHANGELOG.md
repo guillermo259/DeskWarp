@@ -2,7 +2,7 @@
 
 Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya estaba en el código de la documentación preparada para cerrar el MVP. Las entradas de QA reflejan el informe señalado; no implican que se hayan vuelto a ejecutar en esta actualización.
 
-## [Unreleased] — 2026-11-17
+## [0.3.0] — 2026-11-18
 
 ### Compatibilidad y compilación
 
