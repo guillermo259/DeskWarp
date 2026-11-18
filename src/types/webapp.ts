@@ -7,7 +7,6 @@ export interface WebAppConfig {
   injectCss?: string | null;
   injectJs?: string | null;
   minimizeToTray: boolean;
-  enableNotifications: boolean;
   createdAt: number;
   updatedAt: number;
 }

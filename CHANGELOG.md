@@ -31,6 +31,14 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 - Añadimos pruebas en Node para la guarda de enlaces y los atajos de navegación, y las ejecutamos en CI.
 - Añadimos una prueba de Windows que crea, lee, renombra y elimina un acceso real en el menú Inicio; se ejecuta en GitHub Actions.
 
+### Descargas, carga y memoria
+
+- Las descargas se guardan en la carpeta de descargas del sistema con un nombre seguro y sin colisiones.
+- Si una ventana sigue sin cargar a los 25 s, mostramos una página con Reintentar y Abrir en el navegador; se retira sola si el sitio acaba de cargar.
+- Abrir una WebApp desde el dashboard cierra el dashboard para liberar su WebProcess y su NetworkProcess.
+- Retiramos `enableNotifications`, que nunca se implementó y solo añadía estado muerto.
+- Añadimos `scripts/memory-baseline.sh` para medir PSS y arranque del dashboard y de una o tres WebApps.
+
 ### Instancia única
 
 - Los accesos directos reutilizan la instancia que ya está abierta: la segunda ejecución pasa el `--app-id` al proceso en marcha y sale, y la ventana se abre allí. Cada WebApp conserva su propio perfil de navegación.

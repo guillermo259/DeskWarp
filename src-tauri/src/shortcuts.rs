@@ -191,7 +191,6 @@ mod platform {
                 inject_css: None,
                 inject_js: None,
                 minimize_to_tray: false,
-                enable_notifications: false,
                 created_at: 0,
                 updated_at: 0,
             }
@@ -522,7 +521,6 @@ mod platform {
                 inject_css: None,
                 inject_js: None,
                 minimize_to_tray: false,
-                enable_notifications: false,
                 created_at: 0,
                 updated_at: 0,
             }

@@ -5,7 +5,10 @@ use crate::shortcuts;
 use crate::store;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
@@ -286,6 +289,78 @@ fn external_link_guard(app_host: &str) -> String {
         .replace("__AUTH_HOSTS__", &format!("[{auth_hosts}]"))
 }
 
+/// Tiempo que esperamos antes de ofrecer reintentar cuando la ventana sigue
+/// sin terminar de cargar.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+const ERROR_OVERLAY_ID: &str = "deskwarp-error";
+const ERROR_OVERLAY: &str = include_str!("error_overlay.js");
+const REMOVE_ERROR_OVERLAY: &str = r#"(function () {
+  var overlay = document.getElementById("deskwarp-error");
+  if (overlay) overlay.remove();
+})();"#;
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn error_overlay_script(name: &str, url: &str) -> String {
+    ERROR_OVERLAY
+        .replace("__OVERLAY_ID__", ERROR_OVERLAY_ID)
+        .replace("__APP_NAME__", &json_string(name))
+        .replace("__APP_URL__", &json_string(url))
+}
+
+fn downloads_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .download_dir()
+        .unwrap_or_else(|_| paths::data_dir().unwrap_or_default().join("downloads"))
+}
+
+/// Nombre de archivo seguro y sin colisiones para una descarga.
+fn download_destination(dir: &Path, url: &Url) -> PathBuf {
+    let suggested = url
+        .path_segments()
+        .and_then(|segments| segments.last())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("descarga");
+    let cleaned: String = suggested
+        .chars()
+        .take(120)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_start_matches('.').trim_end_matches('.');
+    let base = if cleaned.is_empty() {
+        "descarga".to_string()
+    } else {
+        cleaned.to_string()
+    };
+
+    let candidate = dir.join(&base);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let (stem, extension) = match base.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+            (stem.to_string(), format!(".{extension}"))
+        }
+        _ => (base.clone(), String::new()),
+    };
+    for index in 1..1000 {
+        let candidate = dir.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(&base)
+}
+
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
     if let Some(window) = app.get_webview_window(&label) {
@@ -297,6 +372,11 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let url = metadata::normalize_and_validate(&config.url)?;
     let app_host = url.host_str().unwrap_or_default().to_string();
     let guard = external_link_guard(&app_host);
+    let target = url.as_str().to_string();
+    let overlay = error_overlay_script(&config.name, &target);
+    let downloads = downloads_dir(app);
+    let loaded = Arc::new(AtomicBool::new(false));
+    let showing_error = Arc::new(AtomicBool::new(false));
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
     fs::create_dir_all(&profile)
         .map_err(|error| format!("No se pudo crear el perfil aislado: {error}"))?;
@@ -307,14 +387,54 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .min_inner_size(480.0, 360.0)
         .center()
         .data_directory(profile)
-        .on_new_window(move |target, _features| {
-            if opens_inside_app(&app_host, &target) {
-                tauri::webview::NewWindowResponse::Allow
-            } else {
-                if let Err(error) = open_in_browser(&target) {
-                    eprintln!("DeskWarp: {error}");
+        .on_download(move |_webview, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                if let Err(error) = fs::create_dir_all(&downloads) {
+                    eprintln!("DeskWarp: no se pudo crear la carpeta de descargas: {error}");
+                    return false;
                 }
-                tauri::webview::NewWindowResponse::Deny
+                *destination = download_destination(&downloads, &url);
+                true
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                match (success, path) {
+                    (true, Some(path)) => {
+                        eprintln!("DeskWarp: descarga guardada en {}", path.display())
+                    }
+                    (false, _) => eprintln!("DeskWarp: la descarga de {url} falló"),
+                    _ => (),
+                }
+                true
+            }
+            _ => true,
+        })
+        .on_page_load({
+            let loaded = Arc::clone(&loaded);
+            let showing_error = Arc::clone(&showing_error);
+            move |window, payload| {
+                if !matches!(payload.event(), PageLoadEvent::Finished) {
+                    return;
+                }
+                loaded.store(true, Ordering::Relaxed);
+                if showing_error.swap(false, Ordering::Relaxed) {
+                    let _ = window.eval(REMOVE_ERROR_OVERLAY);
+                }
+            }
+        })
+        .on_new_window({
+            let showing_error = Arc::clone(&showing_error);
+            move |target, _features| {
+                // Con la página de error en pantalla, cualquier enlace se manda
+                // al navegador: el botón de abrir ahí debe funcionar aunque el
+                // destino sea el propio sitio.
+                if !showing_error.load(Ordering::Relaxed) && opens_inside_app(&app_host, &target) {
+                    tauri::webview::NewWindowResponse::Allow
+                } else {
+                    if let Err(error) = open_in_browser(&target) {
+                        eprintln!("DeskWarp: {error}");
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                }
             }
         });
 
@@ -336,9 +456,23 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         builder = builder.initialization_script(script);
     }
 
-    builder
+    let window = builder
         .build()
         .map_err(|error| format!("No se pudo abrir la ventana: {error}"))?;
+
+    // Si la ventana sigue sin cargar pasado el tiempo de espera, mostramos una
+    // página con reintentar y abrir en el navegador. Si el sitio termina de
+    // cargar después, se retira sola.
+    std::thread::spawn(move || {
+        std::thread::sleep(LOAD_TIMEOUT);
+        if loaded.load(Ordering::Relaxed) {
+            return;
+        }
+        showing_error.store(true, Ordering::Relaxed);
+        if let Err(error) = window.eval(&overlay) {
+            eprintln!("DeskWarp: no se pudo mostrar el aviso de carga: {error}");
+        }
+    });
 
     Ok(())
 }
@@ -446,10 +580,6 @@ async fn save_webapp_to(
             .as_ref()
             .map(|item| item.minimize_to_tray)
             .unwrap_or(false),
-        enable_notifications: previous
-            .as_ref()
-            .map(|item| item.enable_notifications)
-            .unwrap_or(false),
         created_at: previous
             .as_ref()
             .map(|item| item.created_at)
@@ -543,7 +673,20 @@ fn schedule_profile_removal(app: AppHandle, label: String, profiles: PathBuf, id
 
 #[tauri::command]
 pub fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
-    launch_by_id(&app, &id)
+    launch_by_id(&app, &id)?;
+
+    // Cerrar el dashboard libera su WebProcess y su NetworkProcess. Se puede
+    // recuperar con el acceso directo de la app, que abre la ventana principal.
+    // El cierre va en otro hilo para que la respuesta del comando llegue antes.
+    let dashboard = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        if let Some(window) = dashboard.get_webview_window("main") {
+            let _ = window.close();
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -725,7 +868,6 @@ mod tests {
             inject_css: None,
             inject_js: None,
             minimize_to_tray: false,
-            enable_notifications: false,
             created_at: 0,
             updated_at: 0,
         }];
@@ -849,6 +991,51 @@ mod tests {
         assert!(NAVIGATION_SHORTCUTS.contains("ArrowRight"));
         assert!(NAVIGATION_SHORTCUTS.contains("history.back()"));
         assert!(NAVIGATION_SHORTCUTS.contains("history.forward()"));
+    }
+
+    #[test]
+    fn downloads_get_a_safe_unique_name() {
+        let sandbox = TestSandbox::new("downloads");
+        let dir = sandbox.root.join("downloads");
+        fs::create_dir_all(&dir).expect("downloads dir");
+
+        let url = Url::parse("https://example.com/informes/final.pdf?token=1").expect("url");
+        let first = download_destination(&dir, &url);
+        assert_eq!(first.file_name().unwrap(), "final.pdf");
+        assert!(first.starts_with(&dir));
+        fs::write(&first, b"%PDF").expect("existing download");
+
+        let second = download_destination(&dir, &url);
+        assert_eq!(second.file_name().unwrap(), "final (1).pdf");
+
+        let no_name = download_destination(&dir, &Url::parse("https://example.com/").unwrap());
+        assert_eq!(no_name.file_name().unwrap(), "descarga");
+
+        // Un `..` literal lo normaliza la URL; uno codificado se queda en un
+        // solo segmento y no puede escapar de la carpeta.
+        let traversal =
+            download_destination(&dir, &Url::parse("https://example.com/../passwd").unwrap());
+        assert_eq!(traversal.file_name().unwrap(), "passwd");
+        assert!(traversal.starts_with(&dir));
+
+        let encoded = download_destination(
+            &dir,
+            &Url::parse("https://example.com/..%2F..%2Fetc%2Fpasswd").unwrap(),
+        );
+        let encoded_name = encoded.file_name().unwrap().to_string_lossy().to_string();
+        assert!(!encoded_name.contains('/'));
+        assert!(encoded.starts_with(&dir));
+    }
+
+    #[test]
+    fn the_error_overlay_escapes_the_app_name() {
+        let script = error_overlay_script("Correo \"raro\"", "https://example.com/a?b=1");
+        assert!(script.contains(ERROR_OVERLAY_ID));
+        assert!(script.contains(r#""Correo \"raro\"""#));
+        assert!(script.contains(r#""https://example.com/a?b=1""#));
+        assert!(!script.contains("__APP_NAME__"));
+        assert!(!script.contains("__APP_URL__"));
+        assert!(REMOVE_ERROR_OVERLAY.contains(ERROR_OVERLAY_ID));
     }
 
     #[test]

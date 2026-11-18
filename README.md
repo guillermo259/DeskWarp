@@ -17,7 +17,9 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
 - Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
+- Descargar archivos a la carpeta de descargas del sistema, con un nombre seguro y único.
 - Volver y avanzar con Alt+Izquierda y Alt+Derecha dentro de una WebApp.
+- Ver una página de error con Reintentar y Abrir en el navegador cuando el sitio no termina de cargar.
 - Reutilizar la instancia que ya está abierta: lanzar una WebApp desde su acceso directo abre su ventana en ese mismo proceso, en lugar de arrancar otra copia de GTK y WebKit.
 - Abrir las ventanas nuevas de un sitio dentro de la app o en el navegador según el dominio y el flujo de inicio de sesión.
 
@@ -88,6 +90,7 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 | Perfiles | `~/.local/share/deskwarp/profiles/<id>` | `%APPDATA%\deskwarp\profiles\<id>` |
 | Iconos | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
 | Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | Carpeta `DeskWarp` dentro del menú Inicio del usuario; pendiente de validación nativa |
+| Descargas | Carpeta de descargas del sistema | Carpeta de descargas del sistema |
 
 Eliminar una WebApp quita su configuración, su icono, su acceso directo y su perfil de navegación (`profiles/<id>`), de modo que una WebApp nueva no hereda cookies ni sesiones antiguas.
 
@@ -118,6 +121,23 @@ Los enlaces que no piden una ventana nueva y apuntan a otro dominio se abren en 
 - **Linux (WebKitGTK):** los popups se crean con el contexto por defecto de WebKit, **no** con el `data_directory` de la WebApp. Al probar, esto significa que:
   - El popup no comparte cookies ni sesión con la ventana principal, así que puede pedir las credenciales otra vez aunque ya estuvieras dentro.
   - Dos WebApps del mismo sitio podrían compartir cookies **entre sus popups** (nunca en sus ventanas principales). Es una limitación de wry 0.57; la ventana principal de cada WebApp sigue usando su perfil aislado.
+
+## Descargas y errores de carga
+
+Las descargas se guardan en la carpeta de descargas del sistema, con un nombre seguro y único (`informe.pdf`, `informe (1).pdf`).
+
+Si una WebApp sigue sin terminar de cargar a los 25 segundos, la ventana muestra una página de error con **Reintentar** y **Abrir en el navegador**. Si el sitio termina de cargar después, el aviso se retira solo. En Windows, WebView2 suele mostrar además su propia página de error cuando la conexión falla de inmediato.
+
+No hay notificaciones del sistema: el ajuste `enableNotifications` nunca llegó a implementarse y se retiró del modelo para no arrastrar estado muerto.
+
+## Medir memoria y arranque
+
+`scripts/memory-baseline.sh` mide el PSS por proceso y el tiempo hasta el primer `WebProcess` en tres escenarios: dashboard solo, una WebApp y tres WebApps. Usa el binario release y necesita una sesión gráfica; cierra antes cualquier DeskWarp abierto.
+
+```bash
+npm run tauri:build -- --no-bundle
+scripts/memory-baseline.sh --apps 3
+```
 
 ## Pruebas manuales
 
