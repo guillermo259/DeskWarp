@@ -309,6 +309,15 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Extrae el `--app-id=<id>` con el que los accesos directos piden una WebApp.
+pub fn app_id_from(argv: &[String]) -> Option<String> {
+    argv.iter()
+        .skip(1)
+        .find_map(|argument| argument.strip_prefix("--app-id="))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 pub fn launch_by_id(app: &AppHandle, id: &str) -> Result<(), String> {
     let apps = store::load_all()?;
     let config = apps
@@ -785,5 +794,26 @@ mod tests {
         assert!(remove_profile_dir(&profiles, "").is_err());
         assert!(remove_profile_dir(&profiles, "CORREO").is_err());
         assert!(profiles.is_dir());
+    }
+
+    #[test]
+    fn reads_the_app_id_from_the_launch_arguments() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            app_id_from(&args(&["deskwarp", "--app-id=correo"])),
+            Some("correo".to_string())
+        );
+        assert_eq!(
+            app_id_from(&args(&["deskwarp", "--app-id=correo", "--app-id=otra"])),
+            Some("correo".to_string())
+        );
+        assert_eq!(app_id_from(&args(&["deskwarp"])), None);
+        assert_eq!(app_id_from(&args(&["deskwarp", "--app-id="])), None);
     }
 }
