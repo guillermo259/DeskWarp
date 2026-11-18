@@ -606,6 +606,69 @@ mod platform {
             assert!(matching_shortcuts(&applications, &config.id).is_empty());
             remove_in(&config.id, &applications).expect("idempotent remove");
         }
+
+        #[test]
+        fn start_menu_shortcut_round_trip() {
+            // Escribe en el menú Inicio real: solo en GitHub Actions, donde el
+            // runner es desechable. En local se omite para no tocar los accesos
+            // del usuario.
+            if std::env::var_os("GITHUB_ACTIONS").is_none() {
+                eprintln!("omitido: el round-trip del menú Inicio solo se ejecuta en GitHub Actions");
+                return;
+            }
+
+            let id = format!("ci-{}", std::process::id());
+            let applications = programs_dir().expect("programs dir").join("DeskWarp");
+            let mut config = sample(&id, "DeskWarp CI");
+            config.icon_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("icons/icon.ico")
+                .to_string_lossy()
+                .to_string();
+            assert!(Path::new(&config.icon_path).is_file());
+
+            struct Cleanup(String);
+
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    let _ = remove(&self.0);
+                }
+            }
+            let _cleanup = Cleanup(id.clone());
+
+            let path = create(&config).expect("create start menu shortcut");
+            assert!(path.is_file());
+            assert!(path.starts_with(&applications));
+
+            let arguments = run_in_sta(|| unsafe {
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|error| error.to_string())?;
+                let persist: IPersistFile = link.cast().map_err(|error| error.to_string())?;
+                let path_wide = wide(path.as_os_str());
+                persist
+                    .Load(PCWSTR(path_wide.as_ptr()), STGM_READ)
+                    .map_err(|error| error.to_string())?;
+                let mut buffer = [0_u16; 256];
+                link.GetArguments(&mut buffer)
+                    .map_err(|error| error.to_string())?;
+                let length = buffer
+                    .iter()
+                    .position(|character| *character == 0)
+                    .unwrap_or(buffer.len());
+                Ok(String::from_utf16_lossy(&buffer[..length]))
+            })
+            .expect("read shortcut");
+            assert_eq!(arguments, format!("--app-id={id}"));
+
+            config.name = "DeskWarp CI Renombrado".into();
+            sync(&config).expect("sync renamed shortcut");
+            assert!(!path.exists());
+
+            let renamed = applications.join(format!("DeskWarp CI Renombrado - {id}.lnk"));
+            assert!(renamed.is_file());
+
+            remove(&id).expect("remove shortcut");
+            assert!(!renamed.exists());
+        }
     }
 }
 

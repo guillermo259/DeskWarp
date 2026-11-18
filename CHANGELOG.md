@@ -21,6 +21,13 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 - Borrar una WebApp elimina también su perfil de navegación (`profiles/<id>`) después de cerrar la ventana, para que una WebApp nueva no reutilice cookies ni sesiones antiguas.
 - Añadimos pruebas Rust para la actualización y eliminación de accesos directos, la normalización del id y el borrado del perfil.
 
+- El diálogo de borrado avisa de que, además de la WebApp, se eliminan su acceso directo y su perfil de navegación (cookies y sesión guardada).
+
+### Ventanas nuevas y popups
+
+- Las ventanas que abre un sitio se quedan dentro de la WebApp cuando son de su dominio, `about:blank` o un inicio de sesión conocido de Google, Microsoft o Apple; el resto se abre en el navegador del sistema.
+- Añadimos una prueba de Windows que crea, lee, renombra y elimina un acceso real en el menú Inicio; se ejecuta en GitHub Actions.
+
 ### Documentación
 
 - Revisamos el código y los documentos existentes para distinguir las funciones implementadas de las que ya cuentan con validación nativa.

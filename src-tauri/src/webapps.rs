@@ -207,6 +207,57 @@ fn injection_script(config: &WebAppConfig) -> String {
     script
 }
 
+/// Hosts de inicio de sesión que deben abrirse dentro de la app.
+///
+/// Un popup de OAuth necesita conservar `window.opener` para devolver el
+/// token; si lo mandamos al navegador, el inicio de sesión se pierde.
+const AUTH_HOSTS: &[&str] = &[
+    "accounts.google.com",
+    "accounts.youtube.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "appleid.apple.com",
+];
+
+/// Decide si una ventana nueva se abre dentro de la app o en el navegador.
+fn opens_inside_app(app_host: &str, target: &Url) -> bool {
+    if target.as_str() == "about:blank" {
+        return true;
+    }
+
+    let Some(target_host) = target.host_str() else {
+        return false;
+    };
+    let target_host = target_host.to_ascii_lowercase();
+    let app_host = app_host.to_ascii_lowercase();
+
+    let inside_app = !app_host.is_empty()
+        && (target_host == app_host || target_host.ends_with(&format!(".{app_host}")));
+    inside_app
+        || AUTH_HOSTS.iter().any(|host| {
+            target_host == *host || target_host.ends_with(&format!(".{host}"))
+        })
+}
+
+fn open_in_browser(url: &Url) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+
+    command
+        .arg(url.as_str())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| format!("No se pudo abrir {url} en el navegador."))
+}
+
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
     if let Some(window) = app.get_webview_window(&label) {
@@ -216,6 +267,7 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     }
 
     let url = metadata::normalize_and_validate(&config.url)?;
+    let app_host = url.host_str().unwrap_or_default().to_string();
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
     fs::create_dir_all(&profile)
         .map_err(|error| format!("No se pudo crear el perfil aislado: {error}"))?;
@@ -225,7 +277,17 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .center()
-        .data_directory(profile);
+        .data_directory(profile)
+        .on_new_window(move |target, _features| {
+            if opens_inside_app(&app_host, &target) {
+                tauri::webview::NewWindowResponse::Allow
+            } else {
+                if let Err(error) = open_in_browser(&target) {
+                    eprintln!("DeskWarp: {error}");
+                }
+                tauri::webview::NewWindowResponse::Deny
+            }
+        });
 
     if let Some(user_agent) = config
         .user_agent
@@ -672,6 +734,39 @@ mod tests {
 
         assert!(result.is_err());
         assert!(store::load_from(&apps_file).is_empty());
+    }
+
+    #[test]
+    fn keeps_site_and_login_popups_inside_the_app() {
+        let url = |value: &str| Url::parse(value).expect("url");
+
+        assert!(opens_inside_app("web.whatsapp.com", &url("about:blank")));
+        assert!(opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://web.whatsapp.com/login")
+        ));
+        assert!(opens_inside_app(
+            "whatsapp.com",
+            &url("https://web.whatsapp.com/")
+        ));
+        assert!(opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://accounts.google.com/signin")
+        ));
+
+        assert!(!opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://example.com/")
+        ));
+        assert!(!opens_inside_app(
+            "example.com",
+            &url("https://example.com.evil.com/")
+        ));
+        assert!(!opens_inside_app(
+            "example.com",
+            &url("https://notexample.com/")
+        ));
+        assert!(!opens_inside_app("example.com", &url("data:text/html,hola")));
     }
 
     #[test]
