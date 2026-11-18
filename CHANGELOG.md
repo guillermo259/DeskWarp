@@ -13,6 +13,7 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 - Ajustamos los accesos `.desktop` de Linux para conservar la ruta original de una AppImage y manejar caracteres especiales en la ruta del ejecutable.
 - Añadimos la configuración del instalador NSIS para el usuario actual y un flujo de GitHub Actions para generar un `.deb` Linux y un `.exe` Windows con sus checksums.
 - Generamos el paquete Linux `DeskWarp_0.1.0_amd64.deb`; en este entorno pasaron la compilación del frontend y 15 pruebas Rust. La instalación y el recorrido visual siguen pendientes.
+- Añadimos los metadatos de empaquetado que faltaban: categoría `Utility`, descripción corta y larga, `Homepage` y `Section: utils`. CI extrae el `.desktop` del `.deb`, publica el archivo y el control en el registro y lo valida con `desktop-file-validate`.
 
 ### Correcciones de WebApps y accesos
 

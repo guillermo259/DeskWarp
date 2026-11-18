@@ -22,6 +22,15 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Convierte sitios web en aplicaciones de escritorio independientes",
+    "longDescription": "DeskWarp convierte cualquier sitio web en una aplicación de escritorio independiente, con su propio icono, acceso directo y perfil de navegación aislado.\n\nCada WebApp se abre en su propia ventana y mantiene sus sesiones separadas del resto. El dashboard permite crearlas, editarlas, abrirlas y eliminarlas.",
+    "homepage": "https://github.com/guillermo259/DeskWarp",
+    "linux": {
+      "deb": {
+        "section": "utils"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

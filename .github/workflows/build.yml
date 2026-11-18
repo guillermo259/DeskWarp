@@ -33,6 +33,21 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build the Linux package
         run: npm run tauri:build -- --bundles deb --ci
+      - name: Check the package metadata
+        run: |
+          set -euo pipefail
+          deb=$(find src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
+          test -n "$deb" || { echo 'The .deb was not generated.'; exit 1; }
+          root=$(mktemp -d)
+          dpkg-deb -x "$deb" "$root"
+          entry=$(find "$root/usr/share/applications" -name '*.desktop' -print -quit)
+          test -n "$entry" || { echo 'No .desktop entry found in the .deb.'; exit 1; }
+          echo "--- $(basename "$entry") ---"
+          cat "$entry"
+          echo '--- control ---'
+          dpkg-deb -f "$deb"
+          grep -qx 'Categories=Utility;' "$entry"
+          desktop-file-validate "$entry"
       - name: Record checksum
         run: sha256sum src-tauri/target/release/bundle/deb/*.deb > SHA256SUMS-linux.txt
       - uses: actions/upload-artifact@v6
