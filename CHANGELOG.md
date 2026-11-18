@@ -26,6 +26,7 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 ### Ventanas nuevas y popups
 
 - Las ventanas que abre un sitio se quedan dentro de la WebApp cuando son de su dominio, `about:blank` o un inicio de sesión conocido de Google, Microsoft o Apple; el resto se abre en el navegador del sistema.
+- Los enlaces de otro dominio que se abrían en la misma ventana pasan al navegador del sistema. Solo se interceptan clics en enlaces, así que los formularios y las redirecciones no cambian y los inicios de sesión por redirección siguen funcionando.
 - Añadimos una prueba de Windows que crea, lee, renombra y elimina un acceso real en el menú Inicio; se ejecuta en GitHub Actions.
 
 ### Instancia única

@@ -258,6 +258,30 @@ fn open_in_browser(url: &Url) -> Result<(), String> {
         .map_err(|_| format!("No se pudo abrir {url} en el navegador."))
 }
 
+/// Guarda que manda al navegador los enlaces que cambiarían de sitio en la
+/// misma ventana.
+///
+/// Solo reacciona a clics en enlaces, así que los formularios, los scripts y
+/// las redirecciones siguen su curso y los inicios de sesión que dependen de
+/// ellos no se rompen.
+const EXTERNAL_LINK_GUARD: &str = include_str!("external_link_guard.js");
+
+fn external_link_guard(app_host: &str) -> String {
+    if app_host.is_empty() {
+        return String::new();
+    }
+
+    let auth_hosts = AUTH_HOSTS
+        .iter()
+        .map(|host| format!("\"{host}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    EXTERNAL_LINK_GUARD
+        .replace("__APP_HOST__", &format!("\"{app_host}\""))
+        .replace("__AUTH_HOSTS__", &format!("[{auth_hosts}]"))
+}
+
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
     if let Some(window) = app.get_webview_window(&label) {
@@ -268,6 +292,7 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
 
     let url = metadata::normalize_and_validate(&config.url)?;
     let app_host = url.host_str().unwrap_or_default().to_string();
+    let guard = external_link_guard(&app_host);
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
     fs::create_dir_all(&profile)
         .map_err(|error| format!("No se pudo crear el perfil aislado: {error}"))?;
@@ -295,6 +320,10 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .filter(|value| !value.trim().is_empty())
     {
         builder = builder.user_agent(user_agent);
+    }
+
+    if !guard.is_empty() {
+        builder = builder.initialization_script(guard);
     }
 
     let script = injection_script(config);
@@ -794,6 +823,19 @@ mod tests {
         assert!(remove_profile_dir(&profiles, "").is_err());
         assert!(remove_profile_dir(&profiles, "CORREO").is_err());
         assert!(profiles.is_dir());
+    }
+
+    #[test]
+    fn the_link_guard_targets_this_site_and_the_login_hosts() {
+        let guard = external_link_guard("example.com");
+        assert!(guard.contains("\"example.com\""));
+        assert!(guard.contains("\"accounts.google.com\""));
+        assert!(guard.contains("\"appleid.apple.com\""));
+        assert!(!guard.contains("__APP_HOST__"));
+        assert!(!guard.contains("__AUTH_HOSTS__"));
+
+        // Sin host no hay nada que comparar y no se inyecta nada.
+        assert!(external_link_guard("").is_empty());
     }
 
     #[test]

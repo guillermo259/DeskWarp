@@ -107,7 +107,7 @@ Cuando un sitio abre una ventana nueva (`window.open`, enlaces con `target="_bla
 
 Los inicios de sesión se quedan dentro de la app porque necesitan conservar `window.opener` para devolver el token; si se abrieran en el navegador, el login terminaría fuera y la WebApp seguiría sin sesión.
 
-Los enlaces que no piden una ventana nueva siguen navegando dentro de la WebApp, igual que antes. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
+Los enlaces que no piden una ventana nueva y apuntan a otro dominio se abren en el navegador del sistema, así que ya no te sacan de la WebApp. La guarda solo actúa sobre clics en enlaces: los formularios, los scripts y las redirecciones no se tocan, de modo que los inicios de sesión que dependen de una redirección siguen funcionando. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
 
 ### Qué esperar en cada sistema
 
