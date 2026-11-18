@@ -16,7 +16,12 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Detectar el título y el favicon de un sitio y elegir un icono personalizado.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
-- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. La implementación de Windows está pendiente de validación nativa.
+- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
+- Descargar archivos a la carpeta de descargas del sistema, con un nombre seguro y único.
+- Volver y avanzar con Alt+Izquierda y Alt+Derecha dentro de una WebApp.
+- Ver una página de error con Reintentar y Abrir en el navegador cuando el sitio no termina de cargar.
+- Reutilizar la instancia que ya está abierta: lanzar una WebApp desde su acceso directo abre su ventana en ese mismo proceso, en lugar de arrancar otra copia de GTK y WebKit.
+- Abrir las ventanas nuevas de un sitio dentro de la app o en el navegador según el dominio y el flujo de inicio de sesión.
 
 El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
 
@@ -85,10 +90,54 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 | Perfiles | `~/.local/share/deskwarp/profiles/<id>` | `%APPDATA%\deskwarp\profiles\<id>` |
 | Iconos | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
 | Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | Carpeta `DeskWarp` dentro del menú Inicio del usuario; pendiente de validación nativa |
+| Descargas | Carpeta de descargas del sistema | Carpeta de descargas del sistema |
 
-Eliminar una WebApp quita su configuración y su icono. El perfil se conserva; su eliminación y la prevención de reutilizar sesiones antiguas están descritas como tareas en el roadmap.
+Eliminar una WebApp quita su configuración, su icono, su acceso directo y su perfil de navegación (`profiles/<id>`), de modo que una WebApp nueva no hereda cookies ni sesiones antiguas.
 
-En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. Actualizar o eliminar los accesos ya creados al editar o borrar una WebApp sigue pendiente.
+Compartir proceso no significa compartir sesión: cada ventana sigue abriéndose con su propio `profiles/<id>`, así que dos WebApps en la misma instancia mantienen cookies, almacenamiento y caché separados. La instancia única solo evita arrancar otra copia de GTK y WebKit.
+
+En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. La actualización y la eliminación de los accesos ya creados están implementadas y pendientes de validación nativa en Windows.
+
+## Popups y enlaces externos
+
+Cuando un sitio abre una ventana nueva (`window.open`, enlaces con `target="_blank"`), DeskWarp decide dónde mostrarla:
+
+| Caso | Dónde se abre |
+|---|---|
+| El mismo dominio de la WebApp o un subdominio | Dentro de la app, en una ventana nueva |
+| `about:blank` (los flujos de OAuth suelen abrir primero una ventana vacía) | Dentro de la app |
+| Inicio de sesión de Google, Microsoft o Apple | Dentro de la app |
+| Cualquier otro dominio | En el navegador del sistema |
+
+Los inicios de sesión se quedan dentro de la app porque necesitan conservar `window.opener` para devolver el token; si se abrieran en el navegador, el login terminaría fuera y la WebApp seguiría sin sesión.
+
+Con la ventana enfocada, **Alt+Izquierda** vuelve y **Alt+Derecha** avanza en el historial; sirve para deshacer una redirección de inicio de sesión que dejó la ventana fuera del sitio.
+
+Los enlaces que no piden una ventana nueva y apuntan a otro dominio se abren en el navegador del sistema, así que ya no te sacan de la WebApp. La guarda solo actúa sobre clics en enlaces: los formularios, los scripts y las redirecciones no se tocan, de modo que los inicios de sesión que dependen de una redirección siguen funcionando. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
+
+### Qué esperar en cada sistema
+
+- **Windows (WebView2):** al permitir la ventana nueva, WebView2 la abre con el mismo entorno que la WebApp. Lo esperado es que comparta el perfil y la sesión, pero está pendiente de validación nativa: al probar, anota si el popup de login reutiliza las cuentas ya abiertas o las vuelve a pedir.
+- **Linux (WebKitGTK):** los popups se crean con el contexto por defecto de WebKit, **no** con el `data_directory` de la WebApp. Al probar, esto significa que:
+  - El popup no comparte cookies ni sesión con la ventana principal, así que puede pedir las credenciales otra vez aunque ya estuvieras dentro.
+  - Dos WebApps del mismo sitio podrían compartir cookies **entre sus popups** (nunca en sus ventanas principales). Es una limitación de wry 0.57; la ventana principal de cada WebApp sigue usando su perfil aislado.
+
+## Descargas y errores de carga
+
+Las descargas se guardan en la carpeta de descargas del sistema, con un nombre seguro y único (`informe.pdf`, `informe (1).pdf`).
+
+Si una WebApp sigue sin terminar de cargar a los 25 segundos, la ventana muestra una página de error con **Reintentar** y **Abrir en el navegador**. Si el sitio termina de cargar después, el aviso se retira solo. En Windows, WebView2 suele mostrar además su propia página de error cuando la conexión falla de inmediato.
+
+No hay notificaciones del sistema: el ajuste `enableNotifications` nunca llegó a implementarse y se retiró del modelo para no arrastrar estado muerto.
+
+## Medir memoria y arranque
+
+`scripts/memory-baseline.sh` mide el PSS por proceso y el tiempo hasta el primer `WebProcess` en tres escenarios: dashboard solo, una WebApp y tres WebApps. Usa el binario release y necesita una sesión gráfica; cierra antes cualquier DeskWarp abierto.
+
+```bash
+npm run tauri:build -- --no-bundle
+scripts/memory-baseline.sh --apps 3
+```
 
 ## Pruebas manuales
 

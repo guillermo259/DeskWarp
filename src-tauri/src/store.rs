@@ -54,7 +54,6 @@ mod tests {
             inject_css: None,
             inject_js: None,
             minimize_to_tray: false,
-            enable_notifications: false,
             created_at: updated_at,
             updated_at,
         }

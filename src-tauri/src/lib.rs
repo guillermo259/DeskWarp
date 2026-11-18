@@ -12,10 +12,17 @@ async fn fetch_site_metadata(url: String) -> Result<metadata::SiteMetadata, Stri
     metadata::fetch_metadata(url).await
 }
 
-fn app_id_from_args() -> Option<String> {
-    std::env::args()
-        .skip(1)
-        .find_map(|argument| argument.strip_prefix("--app-id=").map(str::to_string))
+/// Abre la WebApp pedida en la instancia que ya está en marcha, o el dashboard
+/// si la llamada no traía id.
+fn focus_or_open(app: &tauri::AppHandle, app_id: Option<String>) {
+    if let Some(id) = app_id {
+        if let Err(error) = webapps::launch_by_id(app, &id) {
+            eprintln!("DeskWarp: no se pudo abrir la WebApp solicitada: {error}");
+            let _ = open_dashboard(app);
+        }
+    } else if let Err(error) = open_dashboard(app) {
+        eprintln!("DeskWarp: no se pudo abrir el dashboard: {error}");
+    }
 }
 
 fn open_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -38,11 +45,21 @@ fn open_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Tiene que ir el primero: la segunda instancia se detecta y sale antes
+        // de crear ventanas o abrir perfiles.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let app = app.clone();
+            let app_id = webapps::app_id_from(&argv);
+            // En Windows el callback corre en el hilo del bucle de eventos y
+            // crear un webview ahí lo bloquea; en un hilo aparte es seguro.
+            std::thread::spawn(move || focus_or_open(&app, app_id));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let _ = paths::ensure();
             let handle = app.handle().clone();
-            let app_id = app_id_from_args();
+            let args: Vec<String> = std::env::args().collect();
+            let app_id = webapps::app_id_from(&args);
 
             match app_id.as_deref() {
                 Some(id) => {

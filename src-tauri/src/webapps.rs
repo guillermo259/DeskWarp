@@ -5,7 +5,10 @@ use crate::shortcuts;
 use crate::store;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
@@ -207,6 +210,166 @@ fn injection_script(config: &WebAppConfig) -> String {
     script
 }
 
+/// Hosts de inicio de sesión que deben abrirse dentro de la app.
+///
+/// Un popup de OAuth necesita conservar `window.opener` para devolver el
+/// token; si lo mandamos al navegador, el inicio de sesión se pierde.
+const AUTH_HOSTS: &[&str] = &[
+    "accounts.google.com",
+    "accounts.youtube.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "appleid.apple.com",
+];
+
+/// Decide si una ventana nueva se abre dentro de la app o en el navegador.
+fn opens_inside_app(app_host: &str, target: &Url) -> bool {
+    if target.as_str() == "about:blank" {
+        return true;
+    }
+
+    let Some(target_host) = target.host_str() else {
+        return false;
+    };
+    let target_host = target_host.to_ascii_lowercase();
+    let app_host = app_host.to_ascii_lowercase();
+
+    let inside_app = !app_host.is_empty()
+        && (target_host == app_host || target_host.ends_with(&format!(".{app_host}")));
+    inside_app
+        || AUTH_HOSTS.iter().any(|host| {
+            target_host == *host || target_host.ends_with(&format!(".{host}"))
+        })
+}
+
+fn open_in_browser(url: &Url) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+
+    command
+        .arg(url.as_str())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| format!("No se pudo abrir {url} en el navegador."))
+}
+
+/// Guarda que manda al navegador los enlaces que cambiarían de sitio en la
+/// misma ventana.
+///
+/// Solo reacciona a clics en enlaces, así que los formularios, los scripts y
+/// las redirecciones siguen su curso y los inicios de sesión que dependen de
+/// ellos no se rompen.
+const EXTERNAL_LINK_GUARD: &str = include_str!("external_link_guard.js");
+
+/// Atajos Alt+Izquierda y Alt+Derecha para volver y avanzar en el historial de
+/// la ventana.
+const NAVIGATION_SHORTCUTS: &str = include_str!("navigation_shortcuts.js");
+
+fn external_link_guard(app_host: &str) -> String {
+    if app_host.is_empty() {
+        return String::new();
+    }
+
+    let auth_hosts = AUTH_HOSTS
+        .iter()
+        .map(|host| format!("\"{host}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    EXTERNAL_LINK_GUARD
+        .replace("__APP_HOST__", &format!("\"{app_host}\""))
+        .replace("__AUTH_HOSTS__", &format!("[{auth_hosts}]"))
+}
+
+/// Tiempo que esperamos antes de ofrecer reintentar cuando la ventana sigue
+/// sin terminar de cargar.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+const ERROR_OVERLAY_ID: &str = "deskwarp-error";
+const ERROR_OVERLAY: &str = include_str!("error_overlay.js");
+
+fn json_string(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn error_overlay_script(name: &str, url: &str) -> String {
+    // Los valores van en una configuración aparte para que un nombre con
+    // marcas de plantilla no pueda alterar el script.
+    format!(
+        "window.__deskwarpErrorConfig = {{ id: {}, name: {}, url: {} }};\n{ERROR_OVERLAY}",
+        json_string(ERROR_OVERLAY_ID),
+        json_string(name),
+        json_string(url)
+    )
+}
+
+fn remove_error_overlay_script() -> String {
+    format!(
+        r#"(function () {{
+  var overlay = document.getElementById("{ERROR_OVERLAY_ID}");
+  if (overlay) overlay.remove();
+}})();"#
+    )
+}
+
+fn downloads_dir(app: &AppHandle) -> PathBuf {
+    app.path()
+        .download_dir()
+        .unwrap_or_else(|_| paths::data_dir().unwrap_or_default().join("downloads"))
+}
+
+/// Nombre de archivo seguro y sin colisiones para una descarga.
+fn download_destination(dir: &Path, url: &Url) -> PathBuf {
+    let suggested = url
+        .path_segments()
+        .and_then(|segments| segments.last())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("descarga");
+    let cleaned: String = suggested
+        .chars()
+        .take(120)
+        .map(|character| {
+            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
+                character
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim_matches('.');
+    let base = if cleaned.is_empty() {
+        "descarga".to_string()
+    } else {
+        cleaned.to_string()
+    };
+
+    let candidate = dir.join(&base);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let (stem, extension) = match base.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() && !extension.is_empty() => {
+            (stem.to_string(), format!(".{extension}"))
+        }
+        _ => (base.clone(), String::new()),
+    };
+    for index in 1..1000 {
+        let candidate = dir.join(format!("{stem} ({index}){extension}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}-{}{extension}", now_ms()))
+}
+
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
     if let Some(window) = app.get_webview_window(&label) {
@@ -216,6 +379,13 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     }
 
     let url = metadata::normalize_and_validate(&config.url)?;
+    let app_host = url.host_str().unwrap_or_default().to_string();
+    let guard = external_link_guard(&app_host);
+    let app_url = url.as_str().to_string();
+    let overlay = error_overlay_script(&config.name, &app_url);
+    let downloads = downloads_dir(app);
+    let loaded = Arc::new(AtomicBool::new(false));
+    let showing_error = Arc::new(AtomicBool::new(false));
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
     fs::create_dir_all(&profile)
         .map_err(|error| format!("No se pudo crear el perfil aislado: {error}"))?;
@@ -225,7 +395,55 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .center()
-        .data_directory(profile);
+        .data_directory(profile)
+        .on_download(move |_webview, event| match event {
+            DownloadEvent::Requested { url, destination } => {
+                if let Err(error) = fs::create_dir_all(&downloads) {
+                    eprintln!("DeskWarp: no se pudo crear la carpeta de descargas: {error}");
+                    return false;
+                }
+                *destination = download_destination(&downloads, &url);
+                true
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                if !success {
+                    eprintln!("DeskWarp: la descarga de {url} falló");
+                } else if let Some(path) = path {
+                    eprintln!("DeskWarp: descarga guardada en {}", path.display());
+                }
+                true
+            }
+            _ => true,
+        })
+        .on_page_load({
+            let loaded = Arc::clone(&loaded);
+            let showing_error = Arc::clone(&showing_error);
+            move |window, payload| {
+                if !matches!(payload.event(), PageLoadEvent::Finished) {
+                    return;
+                }
+                loaded.store(true, Ordering::Relaxed);
+                if showing_error.swap(false, Ordering::Relaxed) {
+                    let _ = window.eval(&remove_error_overlay_script());
+                }
+            }
+        })
+        .on_new_window({
+            let showing_error = Arc::clone(&showing_error);
+            move |target, _features| {
+                // Con la página de error en pantalla, cualquier enlace se manda
+                // al navegador: el botón de abrir ahí debe funcionar aunque el
+                // destino sea el propio sitio.
+                if !showing_error.load(Ordering::Relaxed) && opens_inside_app(&app_host, &target) {
+                    tauri::webview::NewWindowResponse::Allow
+                } else {
+                    if let Err(error) = open_in_browser(&target) {
+                        eprintln!("DeskWarp: {error}");
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                }
+            }
+        });
 
     if let Some(user_agent) = config
         .user_agent
@@ -235,16 +453,55 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         builder = builder.user_agent(user_agent);
     }
 
+    if !guard.is_empty() {
+        builder = builder.initialization_script(guard);
+    }
+    builder = builder.initialization_script(NAVIGATION_SHORTCUTS);
+
     let script = injection_script(config);
     if !script.is_empty() {
         builder = builder.initialization_script(script);
     }
 
-    builder
+    let window = builder
         .build()
         .map_err(|error| format!("No se pudo abrir la ventana: {error}"))?;
 
+    // Al cerrar la ventana el aviso ya no tiene sentido; se marca como cargada
+    // para que el vigilante no evalúe nada en un webview destruido.
+    {
+        let loaded = Arc::clone(&loaded);
+        window.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                loaded.store(true, Ordering::Relaxed);
+            }
+        });
+    }
+
+    // Si la ventana sigue sin cargar pasado el tiempo de espera, mostramos una
+    // página con reintentar y abrir en el navegador. Si el sitio termina de
+    // cargar después, se retira sola.
+    std::thread::spawn(move || {
+        std::thread::sleep(LOAD_TIMEOUT);
+        if loaded.load(Ordering::Relaxed) {
+            return;
+        }
+        showing_error.store(true, Ordering::Relaxed);
+        if let Err(error) = window.eval(&overlay) {
+            eprintln!("DeskWarp: no se pudo mostrar el aviso de carga: {error}");
+        }
+    });
+
     Ok(())
+}
+
+/// Extrae el `--app-id=<id>` con el que los accesos directos piden una WebApp.
+pub fn app_id_from(argv: &[String]) -> Option<String> {
+    argv.iter()
+        .skip(1)
+        .find_map(|argument| argument.strip_prefix("--app-id="))
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
 }
 
 pub fn launch_by_id(app: &AppHandle, id: &str) -> Result<(), String> {
@@ -265,7 +522,14 @@ pub fn list_webapps() -> Result<Vec<WebAppConfig>, String> {
 pub async fn save_webapp(input: WebAppInput) -> Result<WebAppConfig, String> {
     let apps_file = paths::apps_file()?;
     let icons_dir = paths::icons_dir()?;
-    save_webapp_to(input, &apps_file, &icons_dir).await
+    let config = save_webapp_to(input, &apps_file, &icons_dir).await?;
+
+    // Editar no crea accesos directos nuevos: solo actualiza el que ya exista.
+    if let Err(error) = shortcuts::sync(&config) {
+        eprintln!("DeskWarp: no se pudo actualizar el acceso directo: {error}");
+    }
+
+    Ok(config)
 }
 
 async fn save_webapp_to(
@@ -281,24 +545,25 @@ async fn save_webapp_to(
     let url = metadata::normalize_and_validate(&input.url)?.to_string();
     let mut apps = store::load_from(apps_file);
 
-    let existing_index = input
+    // Normalizar antes de buscar: un id con mayúsculas o con caracteres
+    // descartados debe editar la WebApp existente en lugar de duplicarla.
+    let requested_id = input
         .id
-        .as_ref()
-        .and_then(|id| apps.iter().position(|app| &app.id == id));
-    let previous = existing_index.map(|index| apps[index].clone());
-
-    let id = match input
-        .id
-        .as_ref()
-        .map(|id| id.trim())
+        .as_deref()
+        .map(str::trim)
         .filter(|id| !id.is_empty())
-    {
-        Some(id) => sanitize_token(id),
+        .map(sanitize_token);
+
+    let id = match requested_id {
+        Some(id) if id.is_empty() => {
+            return Err("No se pudo generar un identificador para la aplicación.".to_string())
+        }
+        Some(id) => id,
         None => unique_id(&slugify(&name), &apps),
     };
-    if id.is_empty() {
-        return Err("No se pudo generar un identificador para la aplicación.".to_string());
-    }
+
+    let existing_index = apps.iter().position(|app| app.id == id);
+    let previous = existing_index.map(|index| apps[index].clone());
 
     let mut icon_path = input.icon_path.unwrap_or_default();
     if !icon_path.is_empty() {
@@ -332,10 +597,6 @@ async fn save_webapp_to(
         minimize_to_tray: previous
             .as_ref()
             .map(|item| item.minimize_to_tray)
-            .unwrap_or(false),
-        enable_notifications: previous
-            .as_ref()
-            .map(|item| item.enable_notifications)
             .unwrap_or(false),
         created_at: previous
             .as_ref()
@@ -381,19 +642,69 @@ pub fn delete_webapp(app: AppHandle, id: String) -> Result<(), String> {
         return Ok(());
     };
 
-    if let Some(window) = app.get_webview_window(&format!("webapp_{}", removed.id)) {
+    let label = format!("webapp_{}", removed.id);
+    if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
+    }
+    if let Err(error) = shortcuts::remove(&removed.id) {
+        eprintln!("DeskWarp: no se pudo eliminar el acceso directo: {error}");
     }
     if !removed.icon_path.is_empty() {
         remove_icon(&removed.icon_path);
+    }
+    if let Ok(profiles) = paths::profiles_dir() {
+        schedule_profile_removal(app, label, profiles, removed.id);
     }
 
     Ok(())
 }
 
+/// Borra `profiles/<id>` sin tocar nada fuera de la carpeta de perfiles.
+fn remove_profile_dir(profiles: &Path, id: &str) -> Result<(), String> {
+    if id.is_empty() || sanitize_token(id) != id {
+        return Err("El identificador de la aplicación no es válido.".to_string());
+    }
+
+    match fs::remove_dir_all(profiles.join(id)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("No se pudo borrar el perfil: {error}")),
+    }
+}
+
+/// WebKit reescribe la caché del perfil mientras la ventana se cierra, así que
+/// esperamos a que la ventana desaparezca antes de borrar el directorio.
+fn schedule_profile_removal(app: AppHandle, label: String, profiles: PathBuf, id: String) {
+    std::thread::spawn(move || {
+        for _ in 0..50 {
+            if app.get_webview_window(&label).is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+
+        if let Err(error) = remove_profile_dir(&profiles, &id) {
+            eprintln!("DeskWarp: no se pudo borrar el perfil de la WebApp: {error}");
+        }
+    });
+}
+
 #[tauri::command]
 pub fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
-    launch_by_id(&app, &id)
+    launch_by_id(&app, &id)?;
+
+    // Cerrar el dashboard libera su WebProcess y su NetworkProcess. Se puede
+    // recuperar con el acceso directo de la app, que abre la ventana principal.
+    // El cierre va en otro hilo para que la respuesta del comando llegue antes.
+    let dashboard = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        if let Some(window) = dashboard.get_webview_window("main") {
+            let _ = window.close();
+        }
+    });
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -575,12 +886,197 @@ mod tests {
             inject_css: None,
             inject_js: None,
             minimize_to_tray: false,
-            enable_notifications: false,
             created_at: 0,
             updated_at: 0,
         }];
 
         assert_eq!(unique_id("correo", &apps), "correo-2");
         assert_eq!(unique_id("otra", &apps), "otra");
+    }
+
+    #[test]
+    fn sanitized_ids_edit_the_existing_webapp() {
+        let sandbox = TestSandbox::new("edit-id");
+        let apps_file = sandbox.root.join("config/apps.json");
+        let icons_dir = sandbox.root.join("data/icons");
+
+        let created = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo", "https://example.com/", None),
+            &apps_file,
+            &icons_dir,
+        ))
+        .expect("create");
+        assert_eq!(created.id, "correo");
+
+        let edited = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo Web", "https://example.com/mail", Some("CORREO")),
+            &apps_file,
+            &icons_dir,
+        ))
+        .expect("edit with a normalized id");
+        assert_eq!(edited.id, "correo");
+        assert_eq!(edited.created_at, created.created_at);
+
+        let stored = store::load_from(&apps_file);
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].id, "correo");
+        assert_eq!(stored[0].name, "Correo Web");
+    }
+
+    #[test]
+    fn rejects_ids_that_normalize_to_nothing() {
+        let sandbox = TestSandbox::new("empty-id");
+        let apps_file = sandbox.root.join("config/apps.json");
+        let icons_dir = sandbox.root.join("data/icons");
+
+        let result = tauri::async_runtime::block_on(save_webapp_to(
+            test_input("Correo", "https://example.com/", Some("###")),
+            &apps_file,
+            &icons_dir,
+        ));
+
+        assert!(result.is_err());
+        assert!(store::load_from(&apps_file).is_empty());
+    }
+
+    #[test]
+    fn keeps_site_and_login_popups_inside_the_app() {
+        let url = |value: &str| Url::parse(value).expect("url");
+
+        assert!(opens_inside_app("web.whatsapp.com", &url("about:blank")));
+        assert!(opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://web.whatsapp.com/login")
+        ));
+        assert!(opens_inside_app(
+            "whatsapp.com",
+            &url("https://web.whatsapp.com/")
+        ));
+        assert!(opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://accounts.google.com/signin")
+        ));
+
+        assert!(!opens_inside_app(
+            "web.whatsapp.com",
+            &url("https://example.com/")
+        ));
+        assert!(!opens_inside_app(
+            "example.com",
+            &url("https://example.com.evil.com/")
+        ));
+        assert!(!opens_inside_app(
+            "example.com",
+            &url("https://notexample.com/")
+        ));
+        assert!(!opens_inside_app("example.com", &url("data:text/html,hola")));
+    }
+
+    #[test]
+    fn removes_the_profile_directory_of_a_deleted_webapp() {
+        let sandbox = TestSandbox::new("profile");
+        let profiles = sandbox.root.join("data/profiles");
+        let cache = profiles.join("correo/cache");
+        fs::create_dir_all(&cache).expect("profile cache");
+        fs::write(cache.join("datos"), b"sesion").expect("profile data");
+
+        remove_profile_dir(&profiles, "correo").expect("remove profile");
+        assert!(!profiles.join("correo").exists());
+        remove_profile_dir(&profiles, "correo").expect("idempotent remove");
+
+        // Un identificador vacío o sin normalizar no puede borrar otros perfiles.
+        assert!(remove_profile_dir(&profiles, "").is_err());
+        assert!(remove_profile_dir(&profiles, "CORREO").is_err());
+        assert!(profiles.is_dir());
+    }
+
+    #[test]
+    fn the_link_guard_targets_this_site_and_the_login_hosts() {
+        let guard = external_link_guard("example.com");
+        assert!(guard.contains("\"example.com\""));
+        assert!(guard.contains("\"accounts.google.com\""));
+        assert!(guard.contains("\"appleid.apple.com\""));
+        assert!(!guard.contains("__APP_HOST__"));
+        assert!(!guard.contains("__AUTH_HOSTS__"));
+
+        // Sin host no hay nada que comparar y no se inyecta nada.
+        assert!(external_link_guard("").is_empty());
+    }
+
+    #[test]
+    fn the_navigation_shortcuts_walk_the_history() {
+        assert!(NAVIGATION_SHORTCUTS.contains("ArrowLeft"));
+        assert!(NAVIGATION_SHORTCUTS.contains("ArrowRight"));
+        assert!(NAVIGATION_SHORTCUTS.contains("history.back()"));
+        assert!(NAVIGATION_SHORTCUTS.contains("history.forward()"));
+    }
+
+    #[test]
+    fn downloads_get_a_safe_unique_name() {
+        let sandbox = TestSandbox::new("downloads");
+        let dir = sandbox.root.join("downloads");
+        fs::create_dir_all(&dir).expect("downloads dir");
+
+        let url = Url::parse("https://example.com/informes/final.pdf?token=1").expect("url");
+        let first = download_destination(&dir, &url);
+        assert_eq!(first.file_name().unwrap(), "final.pdf");
+        assert!(first.starts_with(&dir));
+        fs::write(&first, b"%PDF").expect("existing download");
+
+        let second = download_destination(&dir, &url);
+        assert_eq!(second.file_name().unwrap(), "final (1).pdf");
+
+        let no_name = download_destination(&dir, &Url::parse("https://example.com/").unwrap());
+        assert_eq!(no_name.file_name().unwrap(), "descarga");
+
+        // Un `..` literal lo normaliza la URL; uno codificado se queda en un
+        // solo segmento y no puede escapar de la carpeta.
+        let traversal =
+            download_destination(&dir, &Url::parse("https://example.com/../passwd").unwrap());
+        assert_eq!(traversal.file_name().unwrap(), "passwd");
+        assert!(traversal.starts_with(&dir));
+
+        let encoded = download_destination(
+            &dir,
+            &Url::parse("https://example.com/..%2F..%2Fetc%2Fpasswd").unwrap(),
+        );
+        let encoded_name = encoded.file_name().unwrap().to_string_lossy().to_string();
+        assert!(!encoded_name.contains('/'));
+        assert!(encoded.starts_with(&dir));
+    }
+
+    #[test]
+    fn the_error_overlay_escapes_the_app_name() {
+        let script = error_overlay_script("Correo \"raro\"", "https://example.com/a?b=1");
+        assert!(script.contains(r#"id: "deskwarp-error""#));
+        assert!(script.contains(r#"name: "Correo \"raro\""#));
+        assert!(script.contains(r#"url: "https://example.com/a?b=1""#));
+        assert!(remove_error_overlay_script().contains(ERROR_OVERLAY_ID));
+
+        // Un nombre con marcas de plantilla no puede cambiar el script.
+        let tricky = error_overlay_script("__APP_URL__", "https://example.com/");
+        assert!(tricky.contains(r#"name: "__APP_URL__""#));
+        assert!(tricky.contains(r#"url: "https://example.com/""#));
+    }
+
+    #[test]
+    fn reads_the_app_id_from_the_launch_arguments() {
+        let args = |values: &[&str]| {
+            values
+                .iter()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            app_id_from(&args(&["deskwarp", "--app-id=correo"])),
+            Some("correo".to_string())
+        );
+        assert_eq!(
+            app_id_from(&args(&["deskwarp", "--app-id=correo", "--app-id=otra"])),
+            Some("correo".to_string())
+        );
+        assert_eq!(app_id_from(&args(&["deskwarp"])), None);
+        assert_eq!(app_id_from(&args(&["deskwarp", "--app-id="])), None);
     }
 }

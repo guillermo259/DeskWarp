@@ -56,9 +56,17 @@ export function DeleteDialog({ app, onClose, onConfirm, busy, error }: DeleteDia
         <h2 id="delete-dialog-title" className="mt-4 text-emphasis font-semibold text-ink">
           Eliminar «{app.name}»
         </h2>
-        <p id="delete-dialog-description" className="mt-2 text-body leading-relaxed text-muted">
-          Se quitará del dashboard. Su perfil y sus sesiones se conservan en este equipo.
-        </p>
+        <div
+          id="delete-dialog-description"
+          className="mt-2 space-y-2 text-body leading-relaxed text-muted"
+        >
+          <p>Además de la WebApp, se eliminarán de este equipo:</p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>Su acceso directo.</li>
+            <li>Su perfil de navegación: cookies y sesión guardada.</li>
+          </ul>
+          <p>Tendrás que volver a iniciar sesión en el sitio.</p>
+        </div>
 
         {error ? (
           <div

@@ -17,8 +17,6 @@ pub struct WebAppConfig {
     #[serde(default)]
     pub minimize_to_tray: bool,
     #[serde(default)]
-    pub enable_notifications: bool,
-    #[serde(default)]
     pub created_at: i64,
     #[serde(default)]
     pub updated_at: i64,
