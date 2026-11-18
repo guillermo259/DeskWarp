@@ -17,6 +17,7 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 - Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
 - Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
 - Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
+- Volver y avanzar con Alt+Izquierda y Alt+Derecha dentro de una WebApp.
 - Reutilizar la instancia que ya está abierta: lanzar una WebApp desde su acceso directo abre su ventana en ese mismo proceso, en lugar de arrancar otra copia de GTK y WebKit.
 - Abrir las ventanas nuevas de un sitio dentro de la app o en el navegador según el dominio y el flujo de inicio de sesión.
 
@@ -106,6 +107,8 @@ Cuando un sitio abre una ventana nueva (`window.open`, enlaces con `target="_bla
 | Cualquier otro dominio | En el navegador del sistema |
 
 Los inicios de sesión se quedan dentro de la app porque necesitan conservar `window.opener` para devolver el token; si se abrieran en el navegador, el login terminaría fuera y la WebApp seguiría sin sesión.
+
+Con la ventana enfocada, **Alt+Izquierda** vuelve y **Alt+Derecha** avanza en el historial; sirve para deshacer una redirección de inicio de sesión que dejó la ventana fuera del sitio.
 
 Los enlaces que no piden una ventana nueva y apuntan a otro dominio se abren en el navegador del sistema, así que ya no te sacan de la WebApp. La guarda solo actúa sobre clics en enlaces: los formularios, los scripts y las redirecciones no se tocan, de modo que los inicios de sesión que dependen de una redirección siguen funcionando. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
 

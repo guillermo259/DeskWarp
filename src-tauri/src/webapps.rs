@@ -266,6 +266,10 @@ fn open_in_browser(url: &Url) -> Result<(), String> {
 /// ellos no se rompen.
 const EXTERNAL_LINK_GUARD: &str = include_str!("external_link_guard.js");
 
+/// Atajos Alt+Izquierda y Alt+Derecha para volver y avanzar en el historial de
+/// la ventana.
+const NAVIGATION_SHORTCUTS: &str = include_str!("navigation_shortcuts.js");
+
 fn external_link_guard(app_host: &str) -> String {
     if app_host.is_empty() {
         return String::new();
@@ -325,6 +329,7 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     if !guard.is_empty() {
         builder = builder.initialization_script(guard);
     }
+    builder = builder.initialization_script(NAVIGATION_SHORTCUTS);
 
     let script = injection_script(config);
     if !script.is_empty() {
@@ -836,6 +841,14 @@ mod tests {
 
         // Sin host no hay nada que comparar y no se inyecta nada.
         assert!(external_link_guard("").is_empty());
+    }
+
+    #[test]
+    fn the_navigation_shortcuts_walk_the_history() {
+        assert!(NAVIGATION_SHORTCUTS.contains("ArrowLeft"));
+        assert!(NAVIGATION_SHORTCUTS.contains("ArrowRight"));
+        assert!(NAVIGATION_SHORTCUTS.contains("history.back()"));
+        assert!(NAVIGATION_SHORTCUTS.contains("history.forward()"));
     }
 
     #[test]

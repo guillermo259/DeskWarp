@@ -27,6 +27,8 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 - Las ventanas que abre un sitio se quedan dentro de la WebApp cuando son de su dominio, `about:blank` o un inicio de sesión conocido de Google, Microsoft o Apple; el resto se abre en el navegador del sistema.
 - Los enlaces de otro dominio que se abrían en la misma ventana pasan al navegador del sistema. Solo se interceptan clics en enlaces, así que los formularios y las redirecciones no cambian y los inicios de sesión por redirección siguen funcionando.
+- Alt+Izquierda y Alt+Derecha retroceden y avanzan en el historial de la WebApp, útil para salir de una redirección de inicio de sesión.
+- Añadimos pruebas en Node para la guarda de enlaces y los atajos de navegación, y las ejecutamos en CI.
 - Añadimos una prueba de Windows que crea, lee, renombra y elimina un acceso real en el menú Inicio; se ejecuta en GitHub Actions.
 
 ### Instancia única
