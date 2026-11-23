@@ -8,14 +8,9 @@ pub struct WebAppConfig {
     pub url: String,
     #[serde(default)]
     pub icon_path: String,
-    #[serde(default)]
     pub user_agent: Option<String>,
-    #[serde(default)]
     pub inject_css: Option<String>,
-    #[serde(default)]
     pub inject_js: Option<String>,
-    #[serde(default)]
-    pub minimize_to_tray: bool,
     #[serde(default)]
     pub created_at: i64,
     #[serde(default)]

@@ -1,3 +1,4 @@
+use crate::debug;
 use crate::metadata;
 use crate::models::{WebAppConfig, WebAppInput};
 use crate::paths;
@@ -12,7 +13,7 @@ use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 use url::Url;
 
-pub fn now_ms() -> i64 {
+fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
@@ -32,7 +33,7 @@ fn transliterate(character: char) -> char {
     }
 }
 
-pub fn slugify(name: &str) -> String {
+fn slugify(name: &str) -> String {
     let mut output = String::new();
     let mut last_was_dash = false;
 
@@ -278,15 +279,11 @@ fn external_link_guard(app_host: &str) -> String {
         return String::new();
     }
 
-    let auth_hosts = AUTH_HOSTS
-        .iter()
-        .map(|host| format!("\"{host}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let auth_hosts = serde_json::to_string(AUTH_HOSTS).unwrap_or_else(|_| "[]".to_string());
 
     EXTERNAL_LINK_GUARD
-        .replace("__APP_HOST__", &format!("\"{app_host}\""))
-        .replace("__AUTH_HOSTS__", &format!("[{auth_hosts}]"))
+        .replace("__APP_HOST__", &json_string(app_host))
+        .replace("__AUTH_HOSTS__", &auth_hosts)
 }
 
 /// Tiempo que esperamos antes de ofrecer reintentar cuando la ventana sigue
@@ -395,6 +392,8 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .center()
+        // Sin modo debug las herramientas de desarrollo quedan deshabilitadas.
+        .devtools(debug::enabled())
         .data_directory(profile)
         .on_download(move |_webview, event| match event {
             DownloadEvent::Requested { url, destination } => {
@@ -594,10 +593,6 @@ async fn save_webapp_to(
         user_agent: clean(input.user_agent),
         inject_css: clean(input.inject_css),
         inject_js: clean(input.inject_js),
-        minimize_to_tray: previous
-            .as_ref()
-            .map(|item| item.minimize_to_tray)
-            .unwrap_or(false),
         created_at: previous
             .as_ref()
             .map(|item| item.created_at)
@@ -720,12 +715,12 @@ pub fn import_icon(source_path: String, token: String) -> Result<String, String>
         return Err("Formato de icono no compatible.".to_string());
     }
 
-    let metadata = fs::metadata(&source)
+    let info = fs::metadata(&source)
         .map_err(|_| "No se pudo leer el archivo seleccionado.".to_string())?;
-    if !metadata.is_file() {
+    if !info.is_file() {
         return Err("El archivo seleccionado no es válido.".to_string());
     }
-    if metadata.len() > 2 * 1024 * 1024 {
+    if info.len() > 2 * 1024 * 1024 {
         return Err("El icono no puede superar los 2 MB.".to_string());
     }
 
@@ -780,29 +775,7 @@ pub fn open_data_dir() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TestSandbox {
-        root: PathBuf,
-    }
-
-    impl TestSandbox {
-        fn new(label: &str) -> Self {
-            let stamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0);
-            let root = std::env::temp_dir()
-                .join(format!("deskwarp-{label}-{}-{stamp}", std::process::id()));
-            fs::create_dir(&root).expect("sandbox root");
-            Self { root }
-        }
-    }
-
-    impl Drop for TestSandbox {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.root);
-        }
-    }
+    use crate::test_support::{webapp, TestDir};
 
     fn test_input(name: &str, url: &str, id: Option<&str>) -> WebAppInput {
         WebAppInput {
@@ -819,9 +792,9 @@ mod tests {
 
     #[test]
     fn phase1_create_edit_reload_delete() {
-        let sandbox = TestSandbox::new("phase1");
-        let apps_file = sandbox.root.join("config/apps.json");
-        let icons_dir = sandbox.root.join("data/icons");
+        let sandbox = TestDir::new("phase1");
+        let apps_file = sandbox.path.join("config/apps.json");
+        let icons_dir = sandbox.path.join("data/icons");
 
         let created = tauri::async_runtime::block_on(save_webapp_to(
             test_input("Phase1 Local", "http://127.0.0.1:18080/", None),
@@ -877,18 +850,7 @@ mod tests {
 
     #[test]
     fn creates_unique_identifiers() {
-        let apps = vec![WebAppConfig {
-            id: "correo".to_string(),
-            name: "Correo".to_string(),
-            url: "https://example.com".to_string(),
-            icon_path: String::new(),
-            user_agent: None,
-            inject_css: None,
-            inject_js: None,
-            minimize_to_tray: false,
-            created_at: 0,
-            updated_at: 0,
-        }];
+        let apps = vec![webapp("correo", "Correo")];
 
         assert_eq!(unique_id("correo", &apps), "correo-2");
         assert_eq!(unique_id("otra", &apps), "otra");
@@ -896,9 +858,9 @@ mod tests {
 
     #[test]
     fn sanitized_ids_edit_the_existing_webapp() {
-        let sandbox = TestSandbox::new("edit-id");
-        let apps_file = sandbox.root.join("config/apps.json");
-        let icons_dir = sandbox.root.join("data/icons");
+        let sandbox = TestDir::new("edit-id");
+        let apps_file = sandbox.path.join("config/apps.json");
+        let icons_dir = sandbox.path.join("data/icons");
 
         let created = tauri::async_runtime::block_on(save_webapp_to(
             test_input("Correo", "https://example.com/", None),
@@ -925,9 +887,9 @@ mod tests {
 
     #[test]
     fn rejects_ids_that_normalize_to_nothing() {
-        let sandbox = TestSandbox::new("empty-id");
-        let apps_file = sandbox.root.join("config/apps.json");
-        let icons_dir = sandbox.root.join("data/icons");
+        let sandbox = TestDir::new("empty-id");
+        let apps_file = sandbox.path.join("config/apps.json");
+        let icons_dir = sandbox.path.join("data/icons");
 
         let result = tauri::async_runtime::block_on(save_webapp_to(
             test_input("Correo", "https://example.com/", Some("###")),
@@ -974,8 +936,8 @@ mod tests {
 
     #[test]
     fn removes_the_profile_directory_of_a_deleted_webapp() {
-        let sandbox = TestSandbox::new("profile");
-        let profiles = sandbox.root.join("data/profiles");
+        let sandbox = TestDir::new("profile");
+        let profiles = sandbox.path.join("data/profiles");
         let cache = profiles.join("correo/cache");
         fs::create_dir_all(&cache).expect("profile cache");
         fs::write(cache.join("datos"), b"sesion").expect("profile data");
@@ -1013,8 +975,8 @@ mod tests {
 
     #[test]
     fn downloads_get_a_safe_unique_name() {
-        let sandbox = TestSandbox::new("downloads");
-        let dir = sandbox.root.join("downloads");
+        let sandbox = TestDir::new("downloads");
+        let dir = sandbox.path.join("downloads");
         fs::create_dir_all(&dir).expect("downloads dir");
 
         let url = Url::parse("https://example.com/informes/final.pdf?token=1").expect("url");

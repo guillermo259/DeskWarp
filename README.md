@@ -130,6 +130,16 @@ Si una WebApp sigue sin terminar de cargar a los 25 segundos, la ventana muestra
 
 No hay notificaciones del sistema: el ajuste `enableNotifications` nunca llegó a implementarse y se retiró del modelo para no arrastrar estado muerto.
 
+## Modo debug
+
+Para diagnosticar un fallo de arranque o de una ventana, arranca DeskWarp con `--debug` o con la variable `DESKWARP_DEBUG=1`. En Windows se abre una consola con los mensajes del proceso (el binario normal no tiene ninguna) y las ventanas habilitan sus herramientas de desarrollo, que se abren con **F12**, **Ctrl+Shift+I** o clic derecho > **Inspeccionar**.
+
+```powershell
+"C:\ruta\a\deskwarp.exe" --debug
+```
+
+Cierra primero cualquier DeskWarp abierto: la instancia única reenvía los argumentos a la copia que ya está en marcha y el modo no cambia. Sin modo debug las herramientas de desarrollo quedan deshabilitadas aunque el binario las incluya.
+
 ## Medir memoria y arranque
 
 `scripts/memory-baseline.sh` mide el PSS por proceso y el tiempo hasta el primer `WebProcess` en tres escenarios: dashboard solo, una WebApp y tres WebApps. Usa el binario release y necesita una sesión gráfica; cierra antes cualquier DeskWarp abierto.

@@ -12,7 +12,7 @@ import {
 } from '@/organisms';
 import { DashboardTemplate } from '@/templates';
 import type { AppView, WebAppConfig, WebAppInput } from '@/types';
-import { errorMessage, hostnameOf, modKeyLabel, normalizeText } from '@/utils';
+import { errorMessage, hostnameOf, normalizeText, shortcutLabel } from '@/utils';
 
 const GRID_SKELETON = Array.from({ length: 6 }, (_, index) => index);
 
@@ -32,7 +32,7 @@ export function DashboardPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
-  const searchShortcut = modKeyLabel === '⌘' ? '⌘K' : 'Ctrl K';
+  const searchShortcut = shortcutLabel('K');
 
   const filteredApps = useMemo(() => {
     const needle = normalizeText(query.trim());

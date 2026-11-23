@@ -43,62 +43,35 @@ pub fn save_to(path: &Path, apps: &[WebAppConfig]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sample(id: &str, updated_at: i64) -> WebAppConfig {
-        WebAppConfig {
-            id: id.to_string(),
-            name: format!("App {id}"),
-            url: "https://example.com".to_string(),
-            icon_path: String::new(),
-            user_agent: None,
-            inject_css: None,
-            inject_js: None,
-            minimize_to_tray: false,
-            created_at: updated_at,
-            updated_at,
-        }
-    }
-
-    fn temporary_dir(label: &str) -> std::path::PathBuf {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos())
-            .unwrap_or(0);
-        let directory =
-            std::env::temp_dir().join(format!("deskwarp-{label}-{}-{stamp}", std::process::id()));
-        let _ = fs::remove_dir_all(&directory);
-        fs::create_dir_all(&directory).expect("temporary directory");
-        directory
-    }
+    use crate::test_support::{webapp, TestDir};
 
     #[test]
     fn round_trips_and_sorts_by_recent_update() {
-        let directory = temporary_dir("store");
-        let file = directory.join("apps.json");
-        let apps = vec![sample("uno", 1), sample("dos", 2)];
+        let dir = TestDir::new("store");
+        let file = dir.path.join("apps.json");
+        let mut older = webapp("uno", "App uno");
+        older.updated_at = 1;
+        let mut newer = webapp("dos", "App dos");
+        newer.updated_at = 2;
 
-        save_to(&file, &apps).expect("save");
+        save_to(&file, &[older, newer]).expect("save");
         let loaded = load_from(&file);
 
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded[0].id, "dos");
         assert_eq!(loaded[1].id, "uno");
-
-        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]
     fn backs_up_corrupted_files() {
-        let directory = temporary_dir("corrupt");
-        let file = directory.join("apps.json");
+        let dir = TestDir::new("corrupt");
+        let file = dir.path.join("apps.json");
         fs::write(&file, "{ esto no es json").expect("write corrupt file");
 
         let loaded = load_from(&file);
 
         assert!(loaded.is_empty());
         assert!(!file.exists());
-        assert!(directory.join("apps.json.corrupt").exists());
-
-        let _ = fs::remove_dir_all(directory);
+        assert!(dir.path.join("apps.json.corrupt").exists());
     }
 }

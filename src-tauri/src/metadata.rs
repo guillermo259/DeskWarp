@@ -6,7 +6,7 @@ use url::Url;
 #[serde(rename_all = "camelCase")]
 pub struct SiteMetadata {
     pub title: Option<String>,
-    pub icon_url: Option<String>,
+    pub icon_url: String,
     pub site_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -54,32 +54,12 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
     let response = if response.status().is_success() {
         response
     } else {
-        let first_status = response.status();
-        let first_url = response.url().clone();
-
         // Algunos sitios bloquean el UA de navegador de escritorio pero sí
         // entregan la página con un UA mínimo. WhatsApp Web es un caso real.
         match request_page(&client, &parsed, SIMPLE_USER_AGENT).await {
             Ok(retry) if retry.status().is_success() => retry,
-            Ok(retry) => {
-                let status = retry.status();
-                return Ok(favicon_fallback(
-                    retry.url(),
-                    format!(
-                        "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
-                        status.as_u16()
-                    ),
-                ));
-            }
-            Err(_) => {
-                return Ok(favicon_fallback(
-                    &first_url,
-                    format!(
-                        "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
-                        first_status.as_u16()
-                    ),
-                ));
-            }
+            Ok(retry) => return Ok(favicon_only(retry.url(), retry.status())),
+            Err(_) => return Ok(favicon_only(response.url(), response.status())),
         }
     };
 
@@ -129,24 +109,29 @@ async fn request_page(
         .map_err(|_| "No se pudo conectar con el sitio.".to_string())
 }
 
-fn icon_or_fallback(html: &str, base: &Url) -> Option<String> {
-    extract_icon(html, base).or_else(|| default_favicon(base))
+fn icon_or_fallback(html: &str, base: &Url) -> String {
+    extract_icon(html, base).unwrap_or_else(|| default_favicon(base))
 }
 
-fn default_favicon(base: &Url) -> Option<String> {
+fn default_favicon(base: &Url) -> String {
     let mut icon = base.clone();
     icon.set_path("/favicon.ico");
     icon.set_query(None);
     icon.set_fragment(None);
-    Some(icon.to_string())
+    icon.to_string()
 }
 
-fn favicon_fallback(base: &Url, warning: String) -> SiteMetadata {
+/// Respuesta de respaldo cuando el sitio no entrega la página: el favicon del
+/// dominio y un aviso para completar el nombre a mano.
+fn favicon_only(url: &Url, status: reqwest::StatusCode) -> SiteMetadata {
     SiteMetadata {
         title: None,
-        icon_url: default_favicon(base),
-        site_url: base.to_string(),
-        warning: Some(warning),
+        icon_url: default_favicon(url),
+        site_url: url.to_string(),
+        warning: Some(format!(
+            "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
+            status.as_u16()
+        )),
     }
 }
 
@@ -390,21 +375,18 @@ mod tests {
     fn falls_back_to_the_domain_favicon() {
         let base = Url::parse("https://web.whatsapp.com/").expect("base url");
         assert_eq!(
-            default_favicon(&base).as_deref(),
-            Some("https://web.whatsapp.com/favicon.ico")
+            default_favicon(&base),
+            "https://web.whatsapp.com/favicon.ico"
         );
 
         let nested = Url::parse("https://example.com/app?x=1").expect("base url");
-        assert_eq!(
-            default_favicon(&nested).as_deref(),
-            Some("https://example.com/favicon.ico")
-        );
+        assert_eq!(default_favicon(&nested), "https://example.com/favicon.ico");
     }
 
     #[test]
     fn uses_the_domain_favicon_when_the_page_has_no_icon() {
         let base = Url::parse("https://example.com/app").expect("base url");
         let icon = icon_or_fallback("<html><head><title>App</title></head></html>", &base);
-        assert_eq!(icon.as_deref(), Some("https://example.com/favicon.ico"));
+        assert_eq!(icon, "https://example.com/favicon.ico");
     }
 }

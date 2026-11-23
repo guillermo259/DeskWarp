@@ -22,4 +22,7 @@ export function normalizeText(value: string): string {
 const isApplePlatform =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
-export const modKeyLabel = isApplePlatform ? '⌘' : 'Ctrl';
+/** Etiqueta de un atajo con el modificador de la plataforma: «⌘K» o «Ctrl K». */
+export function shortcutLabel(key: string): string {
+  return isApplePlatform ? `⌘${key}` : `Ctrl ${key}`;
+}

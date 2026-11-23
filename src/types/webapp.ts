@@ -6,7 +6,6 @@ export interface WebAppConfig {
   userAgent?: string | null;
   injectCss?: string | null;
   injectJs?: string | null;
-  minimizeToTray: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -24,7 +23,7 @@ export interface WebAppInput {
 
 export interface SiteMetadata {
   title?: string | null;
-  iconUrl?: string | null;
+  iconUrl: string;
   siteUrl: string;
   warning?: string | null;
 }

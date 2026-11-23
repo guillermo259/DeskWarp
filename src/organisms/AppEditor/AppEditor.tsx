@@ -77,7 +77,7 @@ export function AppEditor({ app, onClose, onSave, saving, error }: AppEditorProp
     if (!name.trim() && data.title) {
       setName(data.title);
     }
-    if (!iconPath && data.iconUrl) {
+    if (!iconPath) {
       setIconSourceUrl(data.iconUrl);
     }
     setDetectedTitle(data.title ?? '');

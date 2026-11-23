@@ -153,55 +153,14 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::path::PathBuf;
-        use std::time::{SystemTime, UNIX_EPOCH};
-
-        struct TestRoot {
-            root: PathBuf,
-        }
-
-        impl TestRoot {
-            fn new(label: &str) -> Self {
-                let stamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos();
-                let root = std::env::temp_dir().join(format!(
-                    "deskwarp-shortcut-{label}-{}-{stamp}",
-                    std::process::id()
-                ));
-                fs::create_dir_all(&root).expect("test root");
-                Self { root }
-            }
-        }
-
-        impl Drop for TestRoot {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.root);
-            }
-        }
-
-        fn sample(id: &str, name: &str) -> WebAppConfig {
-            WebAppConfig {
-                id: id.into(),
-                name: name.into(),
-                url: "https://example.com".into(),
-                icon_path: String::new(),
-                user_agent: None,
-                inject_css: None,
-                inject_js: None,
-                minimize_to_tray: false,
-                created_at: 0,
-                updated_at: 0,
-            }
-        }
+        use crate::test_support::{webapp, TestDir};
 
         #[test]
         fn shortcut_uses_the_supplied_executable_and_app_id() {
-            let root = TestRoot::new("content");
-            let executable = root.root.join("Desk Warp/test$`\\\"\\\\%version.AppImage");
-            let applications = root.root.join("applications");
-            let config = sample("prueba", "Prueba Linux");
+            let root = TestDir::new("shortcut-content");
+            let executable = root.path.join("Desk Warp/test$`\\\"\\\\%version.AppImage");
+            let applications = root.path.join("applications");
+            let config = webapp("prueba", "Prueba Linux");
 
             let path = create_in(&config, &executable, &applications).expect("shortcut");
             let contents = fs::read_to_string(&path).expect("read shortcut");
@@ -221,17 +180,17 @@ mod platform {
 
         #[test]
         fn refreshes_an_existing_shortcut_but_does_not_create_one() {
-            let root = TestRoot::new("sync");
-            let executable = root.root.join("deskwarp");
-            let applications = root.root.join("applications");
-            let mut config = sample("prueba", "Prueba Linux");
+            let root = TestDir::new("shortcut-sync");
+            let executable = root.path.join("deskwarp");
+            let applications = root.path.join("applications");
+            let mut config = webapp("prueba", "Prueba Linux");
 
             // Editar una WebApp que nunca tuvo acceso directo no debe crearlo.
             sync_in(&config, &executable, &applications).expect("sync without shortcut");
             assert!(!shortcut_path_in(&applications, &config.id).exists());
 
             let path = create_in(&config, &executable, &applications).expect("create");
-            let icon = root.root.join("icons/prueba.png");
+            let icon = root.path.join("icons/prueba.png");
             fs::create_dir_all(icon.parent().unwrap()).expect("icon directory");
             fs::write(&icon, []).expect("icon file");
 
@@ -250,10 +209,10 @@ mod platform {
 
         #[test]
         fn removes_the_shortcut_of_a_deleted_webapp() {
-            let root = TestRoot::new("remove");
-            let executable = root.root.join("deskwarp");
-            let applications = root.root.join("applications");
-            let config = sample("prueba", "Prueba Linux");
+            let root = TestDir::new("shortcut-remove");
+            let executable = root.path.join("deskwarp");
+            let applications = root.path.join("applications");
+            let config = webapp("prueba", "Prueba Linux");
 
             let path = create_in(&config, &executable, &applications).expect("create");
             remove_in(&config.id, &applications).expect("remove shortcut");
@@ -482,58 +441,18 @@ mod platform {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use crate::test_support::{webapp, TestDir};
         use windows::Win32::System::Com::STGM_READ;
         use windows::Win32::UI::Shell::SLGP_RAWPATH;
 
-        struct TestRoot {
-            root: PathBuf,
-        }
-
-        impl TestRoot {
-            fn new(label: &str) -> Self {
-                let stamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos();
-                let root = std::env::temp_dir().join(format!(
-                    "deskwarp-shortcut-{label}-{}-{stamp}",
-                    std::process::id()
-                ));
-                fs::create_dir_all(&root).expect("test root");
-                Self { root }
-            }
-        }
-
-        impl Drop for TestRoot {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.root);
-            }
-        }
-
-        fn sample(id: &str, name: &str) -> WebAppConfig {
-            WebAppConfig {
-                id: id.into(),
-                name: name.into(),
-                url: "https://example.com".into(),
-                icon_path: String::new(),
-                user_agent: None,
-                inject_css: None,
-                inject_js: None,
-                minimize_to_tray: false,
-                created_at: 0,
-                updated_at: 0,
-            }
-        }
-
         #[test]
         fn shortcut_contains_app_id_and_supports_unicode_paths() {
-            let root = TestRoot::new("content");
-            let executable = root.root.join("Espacio y acento").join("deskwarp.exe");
+            let root = TestDir::new("shortcut-content");
+            let executable = root.path.join("Espacio y acento").join("deskwarp.exe");
             fs::create_dir_all(executable.parent().unwrap()).unwrap();
             fs::write(&executable, []).unwrap();
-            let applications = root.root.join("programs");
-            let config = sample("prueba", "Prueba: sesión");
+            let applications = root.path.join("programs");
+            let config = webapp("prueba", "Prueba: sesión");
 
             let path = create_in(&config, &executable, &applications).expect("create shortcut");
             assert!(path.is_file());
@@ -579,11 +498,11 @@ mod platform {
 
         #[test]
         fn renames_and_removes_the_shortcut_of_an_edited_webapp() {
-            let root = TestRoot::new("sync");
-            let executable = root.root.join("deskwarp.exe");
+            let root = TestDir::new("shortcut-sync");
+            let executable = root.path.join("deskwarp.exe");
             fs::write(&executable, []).unwrap();
-            let applications = root.root.join("programs");
-            let mut config = sample("prueba", "Prueba: sesión");
+            let applications = root.path.join("programs");
+            let mut config = webapp("prueba", "Prueba: sesión");
 
             // Sin acceso directo previo, editar no debe crear uno.
             sync_in(&config, &executable, &applications).expect("sync without shortcut");
@@ -617,7 +536,7 @@ mod platform {
 
             let id = format!("ci-{}", std::process::id());
             let applications = programs_dir().expect("programs dir").join("DeskWarp");
-            let mut config = sample(&id, "DeskWarp CI");
+            let mut config = webapp(&id, "DeskWarp CI");
             config.icon_path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("icons/icon.ico")
                 .to_string_lossy()

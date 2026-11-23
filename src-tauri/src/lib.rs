@@ -1,8 +1,11 @@
+mod debug;
 mod metadata;
 mod models;
 mod paths;
 mod shortcuts;
 mod store;
+#[cfg(test)]
+mod test_support;
 mod webapps;
 
 use tauri::Manager;
@@ -12,17 +15,18 @@ async fn fetch_site_metadata(url: String) -> Result<metadata::SiteMetadata, Stri
     metadata::fetch_metadata(url).await
 }
 
-/// Abre la WebApp pedida en la instancia que ya está en marcha, o el dashboard
-/// si la llamada no traía id.
-fn focus_or_open(app: &tauri::AppHandle, app_id: Option<String>) {
+/// Abre la WebApp pedida o, si la llamada no traía id, el dashboard. Si la
+/// WebApp ya no existe, avisa y abre el dashboard.
+fn open_initial(app: &tauri::AppHandle, app_id: Option<&str>) -> tauri::Result<()> {
     if let Some(id) = app_id {
-        if let Err(error) = webapps::launch_by_id(app, &id) {
+        if let Err(error) = webapps::launch_by_id(app, id) {
             eprintln!("DeskWarp: no se pudo abrir la WebApp solicitada: {error}");
-            let _ = open_dashboard(app);
+            return open_dashboard(app);
         }
-    } else if let Err(error) = open_dashboard(app) {
-        eprintln!("DeskWarp: no se pudo abrir el dashboard: {error}");
+        return Ok(());
     }
+
+    open_dashboard(app)
 }
 
 fn open_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -37,6 +41,9 @@ fn open_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
         .inner_size(1160.0, 760.0)
         .min_inner_size(900.0, 600.0)
         .center()
+        // El binario incluye las herramientas para poder depurar, pero sin
+        // modo debug no se pueden abrir.
+        .devtools(debug::enabled())
         .build()?;
 
     Ok(())
@@ -44,6 +51,8 @@ fn open_dashboard(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    debug::prepare();
+
     tauri::Builder::default()
         // Tiene que ir el primero: la segunda instancia se detecta y sale antes
         // de crear ventanas o abrir perfiles.
@@ -52,7 +61,9 @@ pub fn run() {
             let app_id = webapps::app_id_from(&argv);
             // En Windows el callback corre en el hilo del bucle de eventos y
             // crear un webview ahí lo bloquea; en un hilo aparte es seguro.
-            std::thread::spawn(move || focus_or_open(&app, app_id));
+            std::thread::spawn(move || {
+                let _ = open_initial(&app, app_id.as_deref());
+            });
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -61,17 +72,7 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             let app_id = webapps::app_id_from(&args);
 
-            match app_id.as_deref() {
-                Some(id) => {
-                    if let Err(error) = webapps::launch_by_id(&handle, id) {
-                        eprintln!("DeskWarp: no se pudo abrir la WebApp solicitada: {error}");
-                        open_dashboard(&handle)?;
-                    }
-                }
-                None => {
-                    open_dashboard(&handle)?;
-                }
-            }
+            open_initial(&handle, app_id.as_deref())?;
 
             Ok(())
         })
