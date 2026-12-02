@@ -16,6 +16,11 @@ const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53
     (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const SIMPLE_USER_AGENT: &str = "Mozilla/5.0 DeskWarp/0.1";
 
+/// Tiempo máximo para traer el título y el icono de un sitio.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Solo hace falta el `<head>`: el título y el icono están ahí.
+const MAX_HEAD_BYTES: usize = 64 * 1024;
+
 pub fn normalize_and_validate(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -45,7 +50,7 @@ pub fn normalize_and_validate(raw: &str) -> Result<Url, String> {
 pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
     let parsed = normalize_and_validate(&raw_url)?;
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
+        .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
         .map_err(|_| "No se pudo preparar la conexión.".to_string())?;
@@ -53,7 +58,7 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
     let response = request_page(&client, &parsed, BROWSER_USER_AGENT).await?;
     let response = if response.status().is_success() {
         response
-    } else {
+    } else if matches!(response.status().as_u16(), 401 | 403 | 429) {
         // Algunos sitios bloquean el UA de navegador de escritorio pero sí
         // entregan la página con un UA mínimo. WhatsApp Web es un caso real.
         match request_page(&client, &parsed, SIMPLE_USER_AGENT).await {
@@ -61,6 +66,8 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
             Ok(retry) => return Ok(favicon_only(retry.url(), retry.status())),
             Err(_) => return Ok(favicon_only(response.url(), response.status())),
         }
+    } else {
+        return Ok(favicon_only(response.url(), response.status()));
     };
 
     let final_url = response.url().clone();
@@ -78,11 +85,20 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
         return Err("La URL no devuelve una página web.".to_string());
     }
 
-    let body = response
-        .text()
-        .await
-        .map_err(|_| "No se pudo leer el sitio.".to_string())?;
-    let html: String = body.chars().take(400_000).collect();
+    // Un charset antiguo (iso-8859-1…) obliga a leer la página entera para no
+    // perder los acentos del título; con UTF-8 basta el `<head>`.
+    let legacy_charset = content_type
+        .split(';')
+        .skip(1)
+        .any(|part| part.trim().starts_with("charset=") && !part.contains("utf-8"));
+    let html = if legacy_charset {
+        response
+            .text()
+            .await
+            .map_err(|_| "No se pudo leer el sitio.".to_string())?
+    } else {
+        read_head(response).await?
+    };
 
     Ok(SiteMetadata {
         title: extract_title(&html),
@@ -107,6 +123,31 @@ async fn request_page(
         .send()
         .await
         .map_err(|_| "No se pudo conectar con el sitio.".to_string())
+}
+
+/// Lee solo el principio de la página y corta en `</head>` o a los 64 KB: no
+/// hace falta descargar el cuerpo entero para el título y el icono.
+async fn read_head(mut response: reqwest::Response) -> Result<String, String> {
+    let mut body: Vec<u8> = Vec::with_capacity(8 * 1024);
+
+    while body.len() < MAX_HEAD_BYTES {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "No se pudo leer el sitio.".to_string())?
+        else {
+            break;
+        };
+        body.extend_from_slice(&chunk);
+        if body
+            .windows(7)
+            .any(|window| window.eq_ignore_ascii_case(b"</head>"))
+        {
+            break;
+        }
+    }
+
+    Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
 fn icon_or_fallback(html: &str, base: &Url) -> String {

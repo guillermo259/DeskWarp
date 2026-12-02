@@ -5,6 +5,7 @@ use crate::paths;
 use crate::shortcuts;
 use crate::store;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -133,7 +134,8 @@ async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<Strin
     }
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        // Un icono que tarda más no compensa esperarlo ni al detectar ni al guardar.
+        .timeout(Duration::from_secs(5))
         .user_agent("Mozilla/5.0 DeskWarp/0.1")
         .build()
         .map_err(|_| "No se pudo preparar la descarga del icono.".to_string())?;
@@ -170,6 +172,44 @@ async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<Strin
     fs::write(&path, &bytes).map_err(|error| format!("No se pudo guardar el icono: {error}"))?;
 
     Ok(path.to_string_lossy().to_string())
+}
+
+/// Los iconos detectados esperan aquí hasta que se guardan con su WebApp.
+fn pending_icons_dir(icons_dir: &Path) -> PathBuf {
+    icons_dir.join("pending")
+}
+
+fn hash_url(value: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Descarga el icono del sitio mientras el usuario rellena el formulario, para
+/// que guardar no espere a la red. Se nombra por su URL para encontrarlo luego.
+pub async fn prefetch_icon(source: &str, icons_dir: &Path) {
+    let stem = format!("{:016x}", hash_url(source));
+    let _ = download_icon(source, &stem, &pending_icons_dir(icons_dir)).await;
+}
+
+/// Los iconos pendientes de una sesión anterior ya no sirven a nadie.
+pub fn clear_pending_icons(icons_dir: &Path) {
+    let _ = fs::remove_dir_all(pending_icons_dir(icons_dir));
+}
+
+/// Copia el icono detectado con el nombre definitivo de la WebApp.
+fn take_pending_icon(source: &str, id: &str, icons_dir: &Path) -> Option<String> {
+    let prefix = format!("{:016x}.", hash_url(source));
+    let pending = fs::read_dir(pending_icons_dir(icons_dir))
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))?;
+    let extension = pending.path().extension()?.to_string_lossy().to_string();
+    let destination = icons_dir.join(format!("{}.{}", sanitize_token(id), extension));
+    fs::copy(pending.path(), &destination).ok()?;
+    let _ = fs::remove_file(pending.path());
+
+    Some(destination.to_string_lossy().to_string())
 }
 
 fn remove_icon_from(path: &str, directory: &Path) {
@@ -289,6 +329,8 @@ fn external_link_guard(app_host: &str) -> String {
 /// Tiempo que esperamos antes de ofrecer reintentar cuando la ventana sigue
 /// sin terminar de cargar.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+/// Tope para enseñar la ventana aunque el sitio no termine de cargar.
+const REVEAL_FALLBACK: Duration = Duration::from_millis(1500);
 const ERROR_OVERLAY_ID: &str = "deskwarp-error";
 const ERROR_OVERLAY: &str = include_str!("error_overlay.js");
 
@@ -394,6 +436,9 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         .center()
         // Sin modo debug las herramientas de desarrollo quedan deshabilitadas.
         .devtools(debug::enabled())
+        // La ventana se enseña al terminar la carga para no mostrar un lienzo
+        // en blanco; el hilo de carga la enseña igualmente si el sitio tarda.
+        .visible(false)
         .data_directory(profile)
         .on_download(move |_webview, event| match event {
             DownloadEvent::Requested { url, destination } => {
@@ -421,7 +466,12 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
                 if !matches!(payload.event(), PageLoadEvent::Finished) {
                     return;
                 }
-                loaded.store(true, Ordering::Relaxed);
+                // Solo la primera carga enseña y enfoca: las navegaciones
+                // posteriores no deben robar el foco a otra ventana.
+                if !loaded.swap(true, Ordering::Relaxed) {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
                 if showing_error.swap(false, Ordering::Relaxed) {
                     let _ = window.eval(&remove_error_overlay_script());
                 }
@@ -477,11 +527,18 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         });
     }
 
-    // Si la ventana sigue sin cargar pasado el tiempo de espera, mostramos una
-    // página con reintentar y abrir en el navegador. Si el sitio termina de
-    // cargar después, se retira sola.
+    // Si el sitio tarda en cargar, la ventana se enseña a los pocos segundos; y
+    // pasado el tiempo de espera, se muestra una página con reintentar y abrir
+    // en el navegador. Si el sitio termina de cargar después, se retira sola.
     std::thread::spawn(move || {
-        std::thread::sleep(LOAD_TIMEOUT);
+        std::thread::sleep(REVEAL_FALLBACK);
+        if loaded.load(Ordering::Relaxed) {
+            return;
+        }
+        let _ = window.show();
+        let _ = window.set_focus();
+
+        std::thread::sleep(LOAD_TIMEOUT.saturating_sub(REVEAL_FALLBACK));
         if loaded.load(Ordering::Relaxed) {
             return;
         }
@@ -578,9 +635,13 @@ async fn save_webapp_to(
             .map(str::trim)
             .filter(|source| !source.is_empty())
         {
-            if let Ok(downloaded) = download_icon(source, &id, icons_dir).await {
-                icon_path = downloaded;
-            }
+            // El icono detectado ya está descargado; si no, se descarga ahora.
+            icon_path = match take_pending_icon(source, &id, icons_dir) {
+                Some(path) => path,
+                None => download_icon(source, &id, icons_dir)
+                    .await
+                    .unwrap_or_default(),
+            };
         }
     }
 
@@ -688,12 +749,11 @@ fn schedule_profile_removal(app: AppHandle, label: String, profiles: PathBuf, id
 pub fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
     launch_by_id(&app, &id)?;
 
-    // Cerrar el dashboard libera su WebProcess y su NetworkProcess. Se puede
-    // recuperar con el acceso directo de la app, que abre la ventana principal.
-    // El cierre va en otro hilo para que la respuesta del comando llegue antes.
+    // Cerrar el dashboard libera su WebProcess y su NetworkProcess, que si no
+    // compiten con la carga del sitio. Se cierra de inmediato: el hilo evita
+    // destruir el webview dentro de su propia llamada IPC, sin esperar 200 ms.
     let dashboard = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(200));
         if let Some(window) = dashboard.get_webview_window("main") {
             let _ = window.close();
         }
@@ -950,6 +1010,27 @@ mod tests {
         assert!(remove_profile_dir(&profiles, "").is_err());
         assert!(remove_profile_dir(&profiles, "CORREO").is_err());
         assert!(profiles.is_dir());
+    }
+
+    #[test]
+    fn takes_the_prefetched_icon_with_the_webapp_name() {
+        let sandbox = TestDir::new("pending-icon");
+        let icons = sandbox.path.join("data/icons");
+        let pending = pending_icons_dir(&icons);
+        fs::create_dir_all(&pending).expect("pending dir");
+        let url = "https://example.com/apple.png";
+        fs::write(
+            pending.join(format!("{:016x}.png", hash_url(url))),
+            b"\x89PNG",
+        )
+        .expect("pending icon");
+
+        let adopted = take_pending_icon(url, "correo", &icons).expect("adopted icon");
+        assert_eq!(Path::new(&adopted).file_name().unwrap(), "correo.png");
+        assert!(Path::new(&adopted).is_file());
+
+        // El pendiente se consume: la próxima vez se descarga de nuevo.
+        assert!(take_pending_icon(url, "otra", &icons).is_none());
     }
 
     #[test]
