@@ -746,7 +746,9 @@ fn schedule_profile_removal(app: AppHandle, label: String, profiles: PathBuf, id
 }
 
 #[tauri::command]
-pub fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
+    // Como comando async corre fuera del hilo principal: crear una ventana
+    // WebView2 de forma síncrona puede bloquearse en Windows.
     launch_by_id(&app, &id)?;
 
     // Cerrar el dashboard libera su WebProcess y su NetworkProcess, que si no
