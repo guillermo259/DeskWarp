@@ -22,5 +22,12 @@ dirs = "6"
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "charset"] }
 
+[profile.release]
+# LTO y una sola unidad de compilación: binario más pequeño y menos páginas que
+# cargar al arrancar. `strip` quita los símbolos del ejecutable final.
+lto = true
+codegen-units = 1
+strip = true
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell"] }

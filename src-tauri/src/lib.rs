@@ -12,7 +12,12 @@ use tauri::Manager;
 
 #[tauri::command]
 async fn fetch_site_metadata(url: String) -> Result<metadata::SiteMetadata, String> {
-    metadata::fetch_metadata(url).await
+    let detected = metadata::fetch_metadata(url).await?;
+    // El icono se descarga ya, para que guardar la WebApp no espere a la red.
+    if let Ok(icons_dir) = paths::icons_dir() {
+        webapps::prefetch_icon(&detected.icon_url, &icons_dir).await;
+    }
+    Ok(detected)
 }
 
 /// Abre la WebApp pedida o, si la llamada no traía id, el dashboard. Si la
@@ -68,6 +73,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let _ = paths::ensure();
+            if let Ok(icons_dir) = paths::icons_dir() {
+                // Los iconos pendientes de una sesión anterior ya no sirven a nadie.
+                webapps::clear_pending_icons(&icons_dir);
+            }
             let handle = app.handle().clone();
             let args: Vec<String> = std::env::args().collect();
             let app_id = webapps::app_id_from(&args);

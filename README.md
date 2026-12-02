@@ -149,6 +149,12 @@ npm run tauri:build -- --no-bundle
 scripts/memory-baseline.sh --apps 3
 ```
 
+`scripts/startup-baseline.sh` mide el arranque en frío (tiempo hasta el primer `WebProcess` y hasta la primera ventana visible, con `xdotool`) y el lanzamiento en caliente por instancia única. No vacía la caché del sistema, así que las repeticiones no son tan frías como la primera.
+
+```bash
+scripts/startup-baseline.sh --runs 5
+```
+
 ## Pruebas manuales
 
 La próxima alpha se probará en ambos sistemas y sobre la misma fuente y versión:
