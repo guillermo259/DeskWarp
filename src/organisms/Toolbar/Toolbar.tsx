@@ -32,7 +32,7 @@ export function Toolbar({
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-4 border-b border-line px-4">
       <div className="flex shrink-0 items-center gap-2">
-        <Logo size={24} />
+        <Logo size={32} />
         <span className="text-body font-semibold tracking-[-0.01em] text-ink">DeskWarp</span>
       </div>
 

@@ -1,4 +1,4 @@
-import logoUrl from '@/assets/deskwarp.png';
+import logoUrl from '@/assets/deskwarp.svg';
 import { cn } from '@/utils';
 
 interface LogoProps {
@@ -15,8 +15,7 @@ export function Logo({ size = 28, alt = '', className }: LogoProps) {
       height={size}
       alt={alt}
       draggable={false}
-      className={cn('shrink-0 border border-line object-cover', className)}
-      style={{ borderRadius: Math.max(6, Math.round(size * 0.22)) }}
+      className={cn('shrink-0 object-contain', className)}
     />
   );
 }
