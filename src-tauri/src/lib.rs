@@ -1,8 +1,11 @@
+mod debug;
 mod metadata;
 mod models;
 mod paths;
 mod shortcuts;
 mod store;
+#[cfg(test)]
+mod test_support;
 mod webapps;
 mod window_icon;
 
@@ -12,7 +15,12 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 #[tauri::command]
 async fn fetch_site_metadata(url: String) -> Result<metadata::SiteMetadata, String> {
-    metadata::fetch_metadata(url).await
+    let detected = metadata::fetch_metadata(url).await?;
+    // El icono se descarga ya, para que guardar la WebApp no espere a la red.
+    if let Ok(icons_dir) = paths::icons_dir() {
+        webapps::prefetch_icon(&detected.icon_url, &icons_dir).await;
+    }
+    Ok(detected)
 }
 
 #[tauri::command]
@@ -21,11 +29,6 @@ fn close_dashboard(window: WebviewWindow) -> Result<(), String> {
         window.close().map_err(|error| error.to_string())?;
     }
     Ok(())
-}
-
-fn app_id_from_args(args: impl Iterator<Item = String>) -> Option<String> {
-    args.skip(1)
-        .find_map(|argument| argument.strip_prefix("--app-id=").map(str::to_string))
 }
 
 fn focus_existing(app: &AppHandle, label: &str) -> tauri::Result<bool> {
@@ -124,10 +127,16 @@ fn open_dashboard(app: &AppHandle) -> tauri::Result<()> {
             .inner_size(1160.0, 760.0)
             .min_inner_size(900.0, 600.0)
             .center()
+            // El binario incluye las herramientas para poder depurar, pero sin
+            // modo debug no se pueden abrir.
+            .devtools(debug::enabled())
             .build()?;
     configure_cache(&window);
     #[cfg(target_os = "linux")]
-    window_icon::show(&window, &shortcuts::desktop_id(None, false))?;
+    {
+        window_icon::identify(&window, &shortcuts::desktop_id(None, false))?;
+        window.show()?;
+    }
     Ok(())
 }
 
@@ -156,13 +165,17 @@ fn queue_launch<T: Send + 'static>(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    debug::prepare();
+
     let queue = Arc::new(Mutex::new(()));
     // Shortcuts can arrive as soon as the plugin registers, even before setup.
     let startup = queue.clone().try_lock_owned().expect("new launch queue");
     tauri::Builder::default()
         .manage(LaunchQueue(queue))
+        // Tiene que ir el primero: la segunda instancia se detecta y sale antes
+        // de crear ventanas o abrir perfiles.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            let id = app_id_from_args(args.into_iter());
+            let id = webapps::app_id_from(&args);
             queue_launch(app.clone(), move |app| {
                 if let Err(error) = open_requested(app, id) {
                     eprintln!("DeskWarp: no se pudo abrir el panel: {error}");
@@ -171,7 +184,12 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
-            open_requested(app.handle(), app_id_from_args(std::env::args()))?;
+            if let Ok(icons_dir) = paths::icons_dir() {
+                // Los iconos pendientes de una sesión anterior ya no sirven a nadie.
+                webapps::clear_pending_icons(&icons_dir);
+            }
+            let args: Vec<String> = std::env::args().collect();
+            open_requested(app.handle(), webapps::app_id_from(&args))?;
             drop(startup);
             Ok(())
         })

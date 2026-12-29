@@ -1,6 +1,6 @@
 import { Plus, Search } from 'lucide-react';
 import { Button, Icon, Kbd, Logo } from '@/atoms';
-import { modKeyLabel } from '@/utils';
+import { shortcutLabel } from '@/utils';
 
 interface EmptyStateProps {
   variant: 'empty' | 'no-results';
@@ -42,7 +42,7 @@ export function EmptyState({ variant, query, onCreate, onClear }: EmptyStateProp
         Crear mi primera WebApp
       </Button>
       <p className="mt-3 flex items-center gap-1.5 text-caption text-muted-soft">
-        o pulsa <Kbd>{modKeyLabel === '⌘' ? '⌘N' : 'Ctrl N'}</Kbd>
+        o pulsa <Kbd>{shortcutLabel('N')}</Kbd>
       </p>
     </div>
   );

@@ -13,7 +13,7 @@ import {
 } from '@/organisms';
 import { DashboardTemplate } from '@/templates';
 import type { AppView, WebAppConfig, WebAppInput } from '@/types';
-import { errorMessage, hostnameOf, modKeyLabel, normalizeText } from '@/utils';
+import { errorMessage, hostnameOf, normalizeText, shortcutLabel } from '@/utils';
 
 const GRID_SKELETON = Array.from({ length: 6 }, (_, index) => index);
 
@@ -23,7 +23,7 @@ export function DashboardPage() {
 
   const [query, setQuery] = useState('');
   const [closeOnLaunch, setCloseOnLaunch] = useState(
-    () => window.localStorage.getItem('deskwarp:closeOnLaunch') === 'true',
+    () => window.localStorage.getItem('deskwarp:closeOnLaunch') !== 'false',
   );
   const launching = useRef(new Set<string>());
   const busy = useRef(false);
@@ -39,7 +39,7 @@ export function DashboardPage() {
   busy.current = editorApp !== undefined || deleteTarget !== null;
 
   const searchRef = useRef<HTMLInputElement>(null);
-  const searchShortcut = modKeyLabel === '⌘' ? '⌘K' : 'Ctrl K';
+  const searchShortcut = shortcutLabel('K');
 
   const searchIndex = useMemo(
     () => apps.map((app) => [normalizeText(app.name), normalizeText(hostnameOf(app.url))]),

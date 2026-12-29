@@ -1,6 +1,6 @@
 [package]
 name = "deskwarp"
-version = "0.1.0"
+version = "0.3.0"
 description = "Convierte sitios web en aplicaciones de escritorio independientes"
 authors = ["DeskWarp"]
 edition = "2021"
@@ -13,14 +13,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "devtools"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "6"
 url = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "charset"] }
-tauri-plugin-single-instance = "2"
 encoding_rs = "0.8"
 mime = "0.3"
 image = { version = "0.25", default-features = false, features = ["ico", "png", "jpeg", "webp"] }
@@ -29,6 +29,13 @@ image = { version = "0.25", default-features = false, features = ["ico", "png", 
 webkit2gtk = "2"
 gtk = "0.18"
 
+[profile.release]
+# LTO y una sola unidad de compilación: binario más pequeño y menos páginas que
+# cargar al arrancar. `strip` quita los símbolos del ejecutable final.
+lto = true
+codegen-units = 1
+strip = true
+
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell"] }

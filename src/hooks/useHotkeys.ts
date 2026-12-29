@@ -3,7 +3,6 @@ import { useEffect, useRef } from 'react';
 export interface Hotkey {
   key: string;
   mod?: boolean;
-  shift?: boolean;
   handler: () => void;
 }
 
@@ -19,9 +18,6 @@ export function useHotkeys(hotkeys: Hotkey[]) {
           continue;
         }
         if ((hotkey.mod ?? false) !== mod) {
-          continue;
-        }
-        if ((hotkey.shift ?? false) !== event.shiftKey) {
           continue;
         }
         event.preventDefault();

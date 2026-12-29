@@ -29,8 +29,10 @@ pub fn load(path: &Path) -> Option<Image<'static>> {
     ))
 }
 
+/// Asigna a la ventana su identificador de escritorio. No la muestra: hay que
+/// llamarlo antes del primer `show()`.
 #[cfg(target_os = "linux")]
-pub fn show(window: &tauri::WebviewWindow, desktop_id: &str) -> tauri::Result<()> {
+pub fn identify(window: &tauri::WebviewWindow, desktop_id: &str) -> tauri::Result<()> {
     use gtk::{glib::object::ObjectType, prelude::*};
     use std::ffi::{c_char, CString};
 
@@ -44,11 +46,10 @@ pub fn show(window: &tauri::WebviewWindow, desktop_id: &str) -> tauri::Result<()
 
     let handle = window.clone();
     let Ok(id) = CString::new(desktop_id) else {
-        return window.show();
+        return Ok(());
     };
     window.run_on_main_thread(move || {
         let Ok(native) = handle.gtk_window() else {
-            let _ = handle.show();
             return;
         };
         if !native.is_realized() {
@@ -68,7 +69,6 @@ pub fn show(window: &tauri::WebviewWindow, desktop_id: &str) -> tauri::Result<()
                 }
             }
         });
-        native.show_all();
     })
 }
 

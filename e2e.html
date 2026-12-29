@@ -50,8 +50,6 @@
                 userAgent: input.userAgent || null,
                 injectCss: input.injectCss || null,
                 injectJs: input.injectJs || null,
-                minimizeToTray: previous?.minimizeToTray ?? false,
-                enableNotifications: previous?.enableNotifications ?? false,
                 createdAt: previous?.createdAt ?? now(),
                 updatedAt: now(),
               };
@@ -72,7 +70,7 @@
               window.__E2E_PANEL_CLOSED__ = true;
               return null;
             case 'fetch_site_metadata':
-              return { title: 'E2E Local', iconUrl: null, warning: null };
+              return { title: 'E2E Local', iconUrl: '', warning: null };
             case 'create_desktop_shortcut':
               return '/tmp/deskwarp-e2e.desktop';
             case 'open_data_dir':

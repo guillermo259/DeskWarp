@@ -7,7 +7,7 @@ use url::Url;
 #[serde(rename_all = "camelCase")]
 pub struct SiteMetadata {
     pub title: Option<String>,
-    pub icon_url: Option<String>,
+    pub icon_url: String,
     pub site_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
@@ -16,6 +16,9 @@ pub struct SiteMetadata {
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const SIMPLE_USER_AGENT: &str = "Mozilla/5.0 DeskWarp/0.1";
+const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Solo hace falta el `<head>`: el título y el icono están ahí. El tope cubre
+/// páginas con mucho CSS o JavaScript incrustado antes de cerrarlo.
 const MAX_HEAD_BYTES: usize = 400_000;
 
 pub(crate) fn http_client() -> Result<&'static reqwest::Client, String> {
@@ -23,7 +26,7 @@ pub(crate) fn http_client() -> Result<&'static reqwest::Client, String> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
-                .timeout(Duration::from_secs(8))
+                .timeout(FETCH_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::limited(5))
                 .pool_max_idle_per_host(1)
                 .pool_idle_timeout(Duration::from_secs(15))
@@ -68,6 +71,7 @@ async fn read_head(mut response: reqwest::Response) -> Result<String, String> {
     Ok(encoding.decode(&bytes).0.into_owned())
 }
 
+/// Tiempo máximo para traer el título y el icono de un sitio.
 pub fn normalize_and_validate(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -101,35 +105,16 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
     let response = request_page(client, &parsed, BROWSER_USER_AGENT).await?;
     let response = if response.status().is_success() {
         response
-    } else {
-        let first_status = response.status();
-        let first_url = response.url().clone();
-        drop(response);
-
+    } else if matches!(response.status().as_u16(), 401 | 403 | 429) {
         // Algunos sitios bloquean el UA de navegador de escritorio pero sí
         // entregan la página con un UA mínimo. WhatsApp Web es un caso real.
         match request_page(client, &parsed, SIMPLE_USER_AGENT).await {
             Ok(retry) if retry.status().is_success() => retry,
-            Ok(retry) => {
-                let status = retry.status();
-                return Ok(favicon_fallback(
-                    retry.url(),
-                    format!(
-                        "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
-                        status.as_u16()
-                    ),
-                ));
-            }
-            Err(_) => {
-                return Ok(favicon_fallback(
-                    &first_url,
-                    format!(
-                        "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
-                        first_status.as_u16()
-                    ),
-                ));
-            }
+            Ok(retry) => return Ok(favicon_only(retry.url(), retry.status())),
+            Err(_) => return Ok(favicon_only(response.url(), response.status())),
         }
+    } else {
+        return Ok(favicon_only(response.url(), response.status()));
     };
 
     let final_url = response.url().clone();
@@ -174,24 +159,29 @@ async fn request_page(
         .map_err(|_| "No se pudo conectar con el sitio.".to_string())
 }
 
-fn icon_or_fallback(html: &str, base: &Url) -> Option<String> {
-    extract_icon(html, base).or_else(|| default_favicon(base))
+fn icon_or_fallback(html: &str, base: &Url) -> String {
+    extract_icon(html, base).unwrap_or_else(|| default_favicon(base))
 }
 
-fn default_favicon(base: &Url) -> Option<String> {
+fn default_favicon(base: &Url) -> String {
     let mut icon = base.clone();
     icon.set_path("/favicon.ico");
     icon.set_query(None);
     icon.set_fragment(None);
-    Some(icon.to_string())
+    icon.to_string()
 }
 
-fn favicon_fallback(base: &Url, warning: String) -> SiteMetadata {
+/// Respuesta de respaldo cuando el sitio no entrega la página: el favicon del
+/// dominio y un aviso para completar el nombre a mano.
+fn favicon_only(url: &Url, status: reqwest::StatusCode) -> SiteMetadata {
     SiteMetadata {
         title: None,
-        icon_url: default_favicon(base),
-        site_url: base.to_string(),
-        warning: Some(warning),
+        icon_url: default_favicon(url),
+        site_url: url.to_string(),
+        warning: Some(format!(
+            "El sitio respondió con el código {}. Se usará el favicon del dominio; puedes completar el nombre a mano.",
+            status.as_u16()
+        )),
     }
 }
 
@@ -452,21 +442,18 @@ mod tests {
     fn falls_back_to_the_domain_favicon() {
         let base = Url::parse("https://web.whatsapp.com/").expect("base url");
         assert_eq!(
-            default_favicon(&base).as_deref(),
-            Some("https://web.whatsapp.com/favicon.ico")
+            default_favicon(&base),
+            "https://web.whatsapp.com/favicon.ico"
         );
 
         let nested = Url::parse("https://example.com/app?x=1").expect("base url");
-        assert_eq!(
-            default_favicon(&nested).as_deref(),
-            Some("https://example.com/favicon.ico")
-        );
+        assert_eq!(default_favicon(&nested), "https://example.com/favicon.ico");
     }
 
     #[test]
     fn uses_the_domain_favicon_when_the_page_has_no_icon() {
         let base = Url::parse("https://example.com/app").expect("base url");
         let icon = icon_or_fallback("<html><head><title>App</title></head></html>", &base);
-        assert_eq!(icon.as_deref(), Some("https://example.com/favicon.ico"));
+        assert_eq!(icon, "https://example.com/favicon.ico");
     }
 }
