@@ -7,3 +7,6 @@ src-tauri/gen/
 .documents/
 .e2e/
 .freebuff/
+.codex/
+.aws/
+.agents/
