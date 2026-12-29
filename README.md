@@ -20,6 +20,14 @@ Los resultados existentes y las tareas pendientes están en el [informe de QA](.
 
 El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
 
+## Cómo reducir el consumo
+
+Para trabajar con una sola WebApp, usa su acceso directo. DeskWarp abre el sitio sin cargar el panel. Si prefieres elegir la aplicación desde el panel, activa **Cerrar panel al abrir una WebApp** en la barra inferior. La preferencia se guarda en el equipo y viene desactivada. Al volver a ejecutar DeskWarp puedes recuperar el panel sin cerrar el sitio.
+
+Los accesos directos envían la solicitud a la instancia abierta. Volver a abrir la misma WebApp recupera su ventana y cada aplicación distinta conserva su propio perfil. En Linux esta coordinación necesita el bus de sesión D-Bus. Sin él pueden iniciarse copias independientes.
+
+En Linux se limita la caché de WebKit y se evita guardar páginas completas en el historial de navegación. Volver atrás puede requerir recargar contenido. En Windows, si WebView2 admite el ajuste, DeskWarp solicita menos memoria cuando minimizas la ventana y restablece el nivel normal cuando la recuperas. El ahorro depende del contenido y del motor.
+
 ## Tecnologías
 
 - **Escritorio y backend:** Tauri 2, Rust y WebView nativo del sistema.
@@ -30,7 +38,7 @@ El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web 
 ## Requisitos para desarrollar
 
 - Node.js 20 o posterior y npm.
-- Rust 1.77 o posterior y Cargo.
+- Rust estable reciente y Cargo. Tauri y el complemento de instancia única requieren al menos Rust 1.90.
 - En Linux, bibliotecas de desarrollo de WebKitGTK, GTK, libsoup, Ayatana AppIndicator, librsvg y libxdo, además de OpenSSL, `pkg-config` y `patchelf`.
 - En Windows, para compilar localmente: Rust para MSVC, Microsoft C++ Build Tools con **Desktop development with C++**, y WebView2. También se puede compilar Windows en un runner de CI; consulta el [roadmap Linux y Windows](.documents/ROADMAP_MVP_LINUX_WINDOWS.md).
 
@@ -88,7 +96,11 @@ La configuración y los perfiles se guardan localmente, en directorios determina
 
 Eliminar una WebApp quita su configuración y su icono. El perfil se conserva; su eliminación y la prevención de reutilizar sesiones antiguas están descritas como tareas en el roadmap.
 
-En Windows, los accesos directos usan el icono personalizado si está en formato `.ico`; con otros formatos utilizan el icono de DeskWarp. Actualizar o eliminar los accesos ya creados al editar o borrar una WebApp sigue pendiente.
+Las ventanas aceptan iconos PNG, ICO, JPEG y WebP de hasta 2 MiB y 2048 × 2048 píxeles. Si falta el archivo o falla la decodificación, la ventana usa el logo de DeskWarp.
+
+En Linux, cada WebApp tiene un identificador de ventana propio. Al abrirla, DeskWarp actualiza su archivo `.desktop` para que el escritorio encuentre el icono, incluido SVG si el entorno lo admite. La entrada queda oculta en el menú hasta que elijas crear el acceso directo. Al borrar la WebApp se elimina su entrada administrada.
+
+En Windows, el acceso del menú Inicio requiere un archivo `.ico` para mostrar el icono personalizado. Con otros formatos utiliza el de DeskWarp. La actualización y eliminación automática de accesos de Windows sigue pendiente.
 
 ## Pruebas manuales
 

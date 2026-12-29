@@ -18,7 +18,7 @@ export function useWebApps() {
     try {
       const data = await listWebApps();
       if (mountedRef.current) {
-        setApps(sortApps(data));
+        setApps(data);
         setError(null);
       }
     } catch (cause) {

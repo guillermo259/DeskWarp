@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::sync::OnceLock;
 use std::time::Duration;
 use url::Url;
 
@@ -15,6 +16,57 @@ pub struct SiteMetadata {
 const BROWSER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
     (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const SIMPLE_USER_AGENT: &str = "Mozilla/5.0 DeskWarp/0.1";
+const MAX_HEAD_BYTES: usize = 400_000;
+
+pub(crate) fn http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(8))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .pool_max_idle_per_host(1)
+                .pool_idle_timeout(Duration::from_secs(15))
+                .user_agent(SIMPLE_USER_AGENT)
+                .build()
+                .map_err(|_| "No se pudo preparar la conexión.".to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+async fn read_head(mut response: reqwest::Response) -> Result<String, String> {
+    let encoding = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<mime::Mime>().ok())
+        .and_then(|mime| {
+            encoding_rs::Encoding::for_label(mime.get_param(mime::CHARSET)?.as_str().as_bytes())
+        })
+        .unwrap_or(encoding_rs::UTF_8);
+    let mut bytes = Vec::new();
+    const END: &[u8] = b"</head>";
+    while bytes.len() < MAX_HEAD_BYTES {
+        let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "No se pudo leer el sitio.".to_string())?
+        else {
+            break;
+        };
+        let start = bytes.len().saturating_sub(END.len() - 1);
+        bytes.extend_from_slice(&chunk[..chunk.len().min(MAX_HEAD_BYTES - bytes.len())]);
+        if let Some(pos) = bytes[start..]
+            .windows(END.len())
+            .position(|part| part.eq_ignore_ascii_case(END))
+        {
+            bytes.truncate(start + pos + END.len());
+            break;
+        }
+    }
+    Ok(encoding.decode(&bytes).0.into_owned())
+}
 
 pub fn normalize_and_validate(raw: &str) -> Result<Url, String> {
     let trimmed = raw.trim();
@@ -44,22 +96,19 @@ pub fn normalize_and_validate(raw: &str) -> Result<Url, String> {
 
 pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
     let parsed = normalize_and_validate(&raw_url)?;
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(|_| "No se pudo preparar la conexión.".to_string())?;
+    let client = http_client()?;
 
-    let response = request_page(&client, &parsed, BROWSER_USER_AGENT).await?;
+    let response = request_page(client, &parsed, BROWSER_USER_AGENT).await?;
     let response = if response.status().is_success() {
         response
     } else {
         let first_status = response.status();
         let first_url = response.url().clone();
+        drop(response);
 
         // Algunos sitios bloquean el UA de navegador de escritorio pero sí
         // entregan la página con un UA mínimo. WhatsApp Web es un caso real.
-        match request_page(&client, &parsed, SIMPLE_USER_AGENT).await {
+        match request_page(client, &parsed, SIMPLE_USER_AGENT).await {
             Ok(retry) if retry.status().is_success() => retry,
             Ok(retry) => {
                 let status = retry.status();
@@ -98,11 +147,7 @@ pub async fn fetch_metadata(raw_url: String) -> Result<SiteMetadata, String> {
         return Err("La URL no devuelve una página web.".to_string());
     }
 
-    let body = response
-        .text()
-        .await
-        .map_err(|_| "No se pudo leer el sitio.".to_string())?;
-    let html: String = body.chars().take(400_000).collect();
+    let html = read_head(response).await?;
 
     Ok(SiteMetadata {
         title: extract_title(&html),
@@ -332,6 +377,23 @@ fn decode_entity(entity: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stops_at_head_and_respects_the_declared_encoding() {
+        let response = tauri::http::Response::builder()
+            .header("content-type", "text/html; charset=windows-1252")
+            .body(b"<title>Caf\xe9</title></HEAD><body>ignored".to_vec())
+            .unwrap();
+        let html = tauri::async_runtime::block_on(read_head(response.into())).unwrap();
+        assert_eq!(html, "<title>Café</title></HEAD>");
+    }
+
+    #[test]
+    fn limits_pages_without_a_closing_head() {
+        let response = tauri::http::Response::new(vec![b'x'; MAX_HEAD_BYTES * 2]);
+        let html = tauri::async_runtime::block_on(read_head(response.into())).unwrap();
+        assert_eq!(html.len(), MAX_HEAD_BYTES);
+    }
 
     #[test]
     fn adds_https_when_missing() {

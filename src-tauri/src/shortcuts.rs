@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+pub use platform::{desktop_id, remove};
+
 use crate::models::WebAppConfig;
 use std::path::PathBuf;
 
@@ -19,40 +22,130 @@ mod platform {
     use std::fs;
     use std::path::Path;
 
+    const OWNER: &str = "X-DeskWarp-Managed=true";
+    const PANEL: &str = "app.deskwarp.Panel";
+
     pub fn create(config: &WebAppConfig) -> Result<PathBuf, String> {
-        // The running AppImage binary is mounted temporarily; its launcher must
-        // point to the original AppImage so it still works after the app exits.
+        let valid_icon = crate::window_icon::load(Path::new(&config.icon_path)).is_some();
+        register(Some(config), true, valid_icon).map(|(_, path)| path)
+    }
+
+    // Wayland looks up the icon by desktop file ID, including for windows
+    // opened from the panel without a user-created launcher.
+    pub fn desktop_id(config: Option<&WebAppConfig>, valid_icon: bool) -> String {
+        if config.is_none() && Path::new("/usr/share/applications/DeskWarp.desktop").is_file() {
+            return "DeskWarp".into();
+        }
+        match register(config, false, valid_icon) {
+            Ok((id, _)) => id,
+            Err(error) => {
+                eprintln!("DeskWarp: {error}");
+                "DeskWarp".into()
+            }
+        }
+    }
+
+    fn register(
+        config: Option<&WebAppConfig>,
+        visible: bool,
+        valid_icon: bool,
+    ) -> Result<(String, PathBuf), String> {
+        if let Some(app) = config {
+            validate_id(&app.id)?;
+        }
         let executable = std::env::var_os("APPIMAGE")
             .map(PathBuf::from)
             .filter(|path| path.is_file())
             .map(Ok)
             .unwrap_or_else(std::env::current_exe)
             .map_err(|error| format!("No se pudo localizar el ejecutable: {error}"))?;
-        let applications = dirs::data_dir()
-            .ok_or_else(|| "No se pudo localizar el directorio de aplicaciones.".to_string())?
-            .join("applications");
-        create_in(config, &executable, &applications)
+        let data = dirs::data_dir()
+            .ok_or_else(|| "No se pudo localizar el directorio de aplicaciones.".to_string())?;
+        create_in(config, &executable, &data, visible, valid_icon)
+            .map_err(|error| format!("No se pudo registrar el icono de la ventana: {error}"))
+    }
+
+    fn owned(content: &str, id: &str) -> bool {
+        content.lines().any(|line| line == OWNER)
+            || (content
+                .lines()
+                .any(|line| line == "Comment=WebApp creada con DeskWarp")
+                && content.lines().any(|line| {
+                    line.starts_with("Exec=") && line.ends_with(&format!(" --app-id={id}"))
+                }))
+    }
+
+    pub fn remove(id: &str) {
+        if validate_id(id).is_err() {
+            return;
+        }
+        if let Some(data) = dirs::data_dir() {
+            let path = data.join(format!("applications/deskwarp-{id}.desktop"));
+            if fs::read_to_string(&path).is_ok_and(|entry| owned(&entry, id)) {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 
     fn create_in(
-        config: &WebAppConfig,
+        config: Option<&WebAppConfig>,
         executable: &Path,
-        applications: &Path,
-    ) -> Result<PathBuf, String> {
-        fs::create_dir_all(applications)
-            .map_err(|error| format!("No se pudo crear el directorio de aplicaciones: {error}"))?;
-
-        let icon_line = if config.icon_path.is_empty() {
-            String::new()
-        } else {
-            format!("Icon={}\n", escape_value(&config.icon_path))
+        data: &Path,
+        visible: bool,
+        valid_icon: bool,
+    ) -> std::io::Result<(String, PathBuf)> {
+        use std::io::{Error, ErrorKind};
+        let applications = data.join("applications");
+        fs::create_dir_all(&applications)?;
+        let (desktop_id, name, argument) = match config {
+            Some(app) => (
+                format!("deskwarp-{}", app.id),
+                app.name.as_str(),
+                format!(" --app-id={}", app.id),
+            ),
+            None => (PANEL.to_string(), "DeskWarp", String::new()),
         };
-        let name = escape_value(&config.name.replace(['\n', '\r'], " "));
+        let path = applications.join(format!("{desktop_id}.desktop"));
+        let previous = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => {
+                let entry = fs::read_to_string(&path)?;
+                if !owned(&entry, config.map_or("", |app| &app.id)) {
+                    return Err(Error::new(
+                        ErrorKind::AlreadyExists,
+                        "El acceso pertenece a otra aplicación",
+                    ));
+                }
+                Some(entry)
+            }
+            Ok(_) => {
+                return Err(Error::new(
+                    ErrorKind::AlreadyExists,
+                    "Ruta de acceso ocupada",
+                ))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        let hidden = !visible
+            && previous
+                .as_ref()
+                .is_none_or(|entry| entry.lines().any(|line| line == "NoDisplay=true"));
+        let icon = if let Some(app) = config.filter(|app| {
+            valid_icon || (app.icon_path.ends_with(".svg") && Path::new(&app.icon_path).is_file())
+        }) {
+            escape_value(&app.icon_path)
+        } else {
+            let logo = data.join("deskwarp/brand.png");
+            write_changed(&logo, include_bytes!("../icons/128x128.png"))?;
+            escape_value(&logo.to_string_lossy())
+        };
+        let name = escape_value(&name.replace(['\n', '\r'], " "));
         let executable = executable.to_string_lossy();
         if executable.contains('=') || executable.chars().any(char::is_control) {
-            return Err(
-                "La ruta del ejecutable no es compatible con un acceso directo de Linux.".into(),
-            );
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Ruta de ejecutable no compatible",
+            ));
         }
         // Exec quoting is applied after desktop-value unescaping, so each
         // backslash generated by quoting must also be escaped as a value.
@@ -69,19 +162,26 @@ mod platform {
              Version=1.0\n\
              Type=Application\n\
              Name={name}\n\
-             Comment=WebApp creada con DeskWarp\n\
-             Exec=\"{executable}\" --app-id={}\n\
-             {icon_line}\
+             {OWNER}\n\
+             Exec=\"{executable}\"{argument}\n\
+             Icon={icon}\n\
+             NoDisplay={hidden}\n\
              Terminal=false\n\
-             Categories=Network;Utility;\n\
-             StartupWMClass=DeskWarp\n",
-            config.id
+             Categories=Network;\n\
+             StartupWMClass={desktop_id}\n"
         );
+        if previous.as_deref() != Some(&content) {
+            fs::write(&path, content)?;
+        }
+        Ok((desktop_id, path))
+    }
 
-        let path = applications.join(format!("deskwarp-{}.desktop", config.id));
-        fs::write(&path, content)
-            .map_err(|error| format!("No se pudo escribir el acceso directo: {error}"))?;
-        Ok(path)
+    fn write_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        if fs::read(path).as_deref().ok() != Some(bytes) {
+            fs::create_dir_all(path.parent().unwrap())?;
+            fs::write(path, bytes)?;
+        }
+        Ok(())
     }
 
     fn escape_value(value: &str) -> String {
@@ -121,8 +221,17 @@ mod platform {
                 updated_at: 0,
             };
 
-            let path = create_in(&config, &executable, &root).expect("shortcut");
+            let (id, path) =
+                create_in(Some(&config), &executable, &root, false, false).expect("register");
+            assert_eq!(id, "deskwarp-prueba");
+            let hidden = fs::read_to_string(&path).unwrap();
+            assert!(hidden.contains("NoDisplay=true\n"));
+            assert!(hidden.contains("StartupWMClass=deskwarp-prueba\n"));
+            assert!(root.join("deskwarp/brand.png").is_file());
+            create_in(Some(&config), &executable, &root, true, false).expect("shortcut");
+            create_in(Some(&config), &executable, &root, false, false).expect("reopen");
             let contents = fs::read_to_string(&path).expect("read shortcut");
+            assert!(contents.contains("NoDisplay=false\n"));
             assert!(contents.contains("Name=Prueba Linux\n"));
             assert!(contents.contains("%%version.AppImage\" --app-id=prueba\n"));
             if let Ok(result) = std::process::Command::new("desktop-file-validate")

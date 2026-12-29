@@ -11,6 +11,8 @@ interface DashboardTemplateProps {
   onNew: () => void;
   searchShortcut: string;
   count: number;
+  closeOnLaunch: boolean;
+  onCloseOnLaunchChange: (enabled: boolean) => void;
   onOpenData: () => void;
   children: ReactNode;
 }
@@ -24,6 +26,8 @@ export function DashboardTemplate({
   onNew,
   searchShortcut,
   count,
+  closeOnLaunch,
+  onCloseOnLaunchChange,
   onOpenData,
   children,
 }: DashboardTemplateProps) {
@@ -41,7 +45,12 @@ export function DashboardTemplate({
       <main className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[1180px] px-6 py-8 lg:px-8">{children}</div>
       </main>
-      <StatusBar count={count} onOpenData={onOpenData} />
+      <StatusBar
+        count={count}
+        onOpenData={onOpenData}
+        closeOnLaunch={closeOnLaunch}
+        onCloseOnLaunchChange={onCloseOnLaunchChange}
+      />
     </div>
   );
 }

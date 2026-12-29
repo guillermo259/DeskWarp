@@ -128,13 +128,9 @@ async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<Strin
         return Err("El icono debe usar http o https.".to_string());
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("Mozilla/5.0 DeskWarp/0.1")
-        .build()
-        .map_err(|_| "No se pudo preparar la descarga del icono.".to_string())?;
-    let response = client
+    let response = metadata::http_client()?
         .get(parsed)
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|_| "No se pudo descargar el icono.".to_string())?;
@@ -149,15 +145,7 @@ async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<Strin
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| "No se pudo leer el icono.".to_string())?;
-
-    if bytes.len() > 2 * 1024 * 1024 {
-        return Err("El icono supera los 2 MB.".to_string());
-    }
-
+    let bytes = read_icon(response).await?;
     let extension = icon_extension(&content_type, &bytes)
         .ok_or_else(|| "Formato de icono no compatible.".to_string())?;
     fs::create_dir_all(directory)
@@ -166,6 +154,31 @@ async fn download_icon(source: &str, id: &str, directory: &Path) -> Result<Strin
     fs::write(&path, &bytes).map_err(|error| format!("No se pudo guardar el icono: {error}"))?;
 
     Ok(path.to_string_lossy().to_string())
+}
+
+pub(crate) const MAX_ICON_BYTES: usize = 2 * 1024 * 1024;
+
+async fn read_icon(mut response: reqwest::Response) -> Result<Vec<u8>, String> {
+    const OVERSIZED: &str = "El icono supera los 2 MB.";
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_ICON_BYTES as u64)
+    {
+        return Err(OVERSIZED.into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "No se pudo leer el icono.".to_string())?
+    {
+        if chunk.len() > MAX_ICON_BYTES - bytes.len() {
+            return Err(OVERSIZED.into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(bytes)
 }
 
 fn remove_icon_from(path: &str, directory: &Path) {
@@ -209,19 +222,15 @@ fn injection_script(config: &WebAppConfig) -> String {
 
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
-    if let Some(window) = app.get_webview_window(&label) {
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
-    }
 
     let url = metadata::normalize_and_validate(&config.url)?;
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
     fs::create_dir_all(&profile)
         .map_err(|error| format!("No se pudo crear el perfil aislado: {error}"))?;
 
-    let mut builder = WebviewWindowBuilder::new(app, label.clone(), WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .title(config.name.clone())
+        .visible(!cfg!(target_os = "linux"))
         .inner_size(1200.0, 800.0)
         .min_inner_size(480.0, 360.0)
         .center()
@@ -235,19 +244,32 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
         builder = builder.user_agent(user_agent);
     }
 
+    let icon = crate::window_icon::load(Path::new(&config.icon_path));
+    #[cfg(target_os = "linux")]
+    let desktop_id = shortcuts::desktop_id(Some(config), icon.is_some());
+    if let Some(icon) = icon {
+        builder = builder.icon(icon).map_err(|error| error.to_string())?;
+    }
+
     let script = injection_script(config);
     if !script.is_empty() {
         builder = builder.initialization_script(script);
     }
 
-    builder
+    let window = builder
         .build()
         .map_err(|error| format!("No se pudo abrir la ventana: {error}"))?;
+    crate::configure_cache(&window);
+    #[cfg(target_os = "linux")]
+    crate::window_icon::show(&window, &desktop_id).map_err(|error| error.to_string())?;
 
     Ok(())
 }
 
 pub fn launch_by_id(app: &AppHandle, id: &str) -> Result<(), String> {
+    if crate::focus_existing(app, &format!("webapp_{id}")).map_err(|error| error.to_string())? {
+        return Ok(());
+    }
     let apps = store::load_all()?;
     let config = apps
         .iter()
@@ -384,6 +406,8 @@ pub fn delete_webapp(app: AppHandle, id: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(&format!("webapp_{}", removed.id)) {
         let _ = window.close();
     }
+    #[cfg(target_os = "linux")]
+    shortcuts::remove(&removed.id);
     if !removed.icon_path.is_empty() {
         remove_icon(&removed.icon_path);
     }
@@ -394,7 +418,9 @@ pub fn delete_webapp(app: AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn launch_webapp(app: AppHandle, id: String) -> Result<(), String> {
     // Creating a WebView2 window in a synchronous command can deadlock on Windows.
-    launch_by_id(&app, &id)
+    crate::queue_launch(app, move |app| launch_by_id(app, &id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -415,7 +441,7 @@ pub fn import_icon(source_path: String, token: String) -> Result<String, String>
     if !metadata.is_file() {
         return Err("El archivo seleccionado no es válido.".to_string());
     }
-    if metadata.len() > 2 * 1024 * 1024 {
+    if metadata.len() > MAX_ICON_BYTES as u64 {
         return Err("El icono no puede superar los 2 MB.".to_string());
     }
 
@@ -470,6 +496,15 @@ pub fn open_data_dir() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_icons_at_the_limit_and_rejects_larger_ones() {
+        for size in [MAX_ICON_BYTES, MAX_ICON_BYTES + 1] {
+            let response = tauri::http::Response::new(vec![0u8; size]);
+            let result = tauri::async_runtime::block_on(read_icon(response.into()));
+            assert_eq!(result.is_ok(), size == MAX_ICON_BYTES);
+        }
+    }
 
     struct TestSandbox {
         root: PathBuf,

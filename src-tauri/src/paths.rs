@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 fn base_dir(getter: fn() -> Option<PathBuf>, label: &str) -> Result<PathBuf, String> {
@@ -25,14 +24,4 @@ pub fn icons_dir() -> Result<PathBuf, String> {
 
 pub fn profiles_dir() -> Result<PathBuf, String> {
     Ok(data_dir()?.join("profiles"))
-}
-
-pub fn ensure() -> Result<(), String> {
-    fs::create_dir_all(config_dir()?)
-        .map_err(|error| format!("No se pudo crear la carpeta de configuración: {error}"))?;
-    fs::create_dir_all(icons_dir()?)
-        .map_err(|error| format!("No se pudo crear la carpeta de iconos: {error}"))?;
-    fs::create_dir_all(profiles_dir()?)
-        .map_err(|error| format!("No se pudo crear la carpeta de perfiles: {error}"))?;
-    Ok(())
 }

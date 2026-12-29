@@ -68,6 +68,9 @@
             case 'launch_webapp':
               window.__E2E_LAUNCHED__ = args.id;
               return null;
+            case 'close_dashboard':
+              window.__E2E_PANEL_CLOSED__ = true;
+              return null;
             case 'fetch_site_metadata':
               return { title: 'E2E Local', iconUrl: null, warning: null };
             case 'create_desktop_shortcut':
@@ -91,6 +94,8 @@
         };
         window.isTauri = true;
         window.__E2E_RESET__ = () => {
+          window.__E2E_PANEL_CLOSED__ = false;
+          localStorage.removeItem('deskwarp:closeOnLaunch');
           apps = [];
           localStorage.removeItem(STORAGE_KEY);
           window.__E2E_LAUNCHED__ = null;

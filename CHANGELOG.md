@@ -4,6 +4,20 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ## [Unreleased] — 2026-11-17
 
+### Rendimiento
+
+- Los accesos directos reutilizan la instancia abierta y recuperan la ventana de una WebApp que ya está en uso. Las solicitudes simultáneas se coordinan durante el arranque.
+- Añadimos la opción **Cerrar panel al abrir una WebApp** para liberar el panel después de abrir la ventana. Se puede recuperar ejecutando DeskWarp de nuevo.
+- En Linux ajustamos la caché de WebKit. En Windows se solicita un menor uso de memoria a WebView2 durante la minimización, pendiente de validación nativa.
+- La detección de metadatos lee hasta el cierre de la cabecera HTML o 400 000 bytes. Los iconos remotos tienen un máximo de 2 MiB que se comprueba durante la descarga. Ambas operaciones reutilizan el cliente HTTP.
+- El panel reutiliza el índice de búsqueda.
+
+### Logo e iconos
+
+- El panel, el favicon y los paquetes de escritorio usan la «W» con flecha verde sobre fondo transparente.
+- Las ventanas de las WebApps usan su propio icono cuando está disponible. DeskWarp limita el tamaño de las imágenes al decodificarlas y utiliza su logo como respaldo.
+- En Linux, las ventanas y sus accesos usan identificadores individuales para evitar que el escritorio confunda una WebApp con otra. Las entradas generadas se actualizan al abrir la WebApp y se retiran al borrarla.
+
 ### Compatibilidad y compilación
 
 - Cambiamos la apertura de WebApps desde el dashboard a un comando asíncrono para evitar un posible bloqueo de WebView2 en Windows. Pendiente de confirmación con una prueba en Windows.

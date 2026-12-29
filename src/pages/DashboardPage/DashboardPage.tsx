@@ -1,5 +1,6 @@
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { createShortcut, launchWebApp, openDataDir } from '@/api';
 import { Button, Icon } from '@/atoms';
 import { useHotkeys, useToasts, useWebApps } from '@/hooks';
@@ -21,6 +22,11 @@ export function DashboardPage() {
   const { toasts, push, dismiss } = useToasts();
 
   const [query, setQuery] = useState('');
+  const [closeOnLaunch, setCloseOnLaunch] = useState(
+    () => window.localStorage.getItem('deskwarp:closeOnLaunch') === 'true',
+  );
+  const launching = useRef(new Set<string>());
+  const busy = useRef(false);
   const [view, setView] = useState<AppView>(() =>
     window.localStorage.getItem('deskwarp:view') === 'list' ? 'list' : 'grid',
   );
@@ -30,21 +36,22 @@ export function DashboardPage() {
   const [deleteTarget, setDeleteTarget] = useState<WebAppConfig | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  busy.current = editorApp !== undefined || deleteTarget !== null;
 
   const searchRef = useRef<HTMLInputElement>(null);
   const searchShortcut = modKeyLabel === '⌘' ? '⌘K' : 'Ctrl K';
 
+  const searchIndex = useMemo(
+    () => apps.map((app) => [normalizeText(app.name), normalizeText(hostnameOf(app.url))]),
+    [apps],
+  );
   const filteredApps = useMemo(() => {
     const needle = normalizeText(query.trim());
     if (!needle) {
       return apps;
     }
-    return apps.filter(
-      (app) =>
-        normalizeText(app.name).includes(needle) ||
-        normalizeText(hostnameOf(app.url)).includes(needle),
-    );
-  }, [apps, query]);
+    return apps.filter((_, i) => searchIndex[i].some((text) => text.includes(needle)));
+  }, [apps, query, searchIndex]);
 
   const openCreate = () => {
     if (saving) {
@@ -80,14 +87,25 @@ export function DashboardPage() {
   };
 
   const handleLaunch = async (app: WebAppConfig) => {
+    if (launching.current.has(app.id)) return;
+    launching.current.add(app.id);
     try {
       await launchWebApp(app.id);
+      if (closeOnLaunch && !busy.current && launching.current.size === 1) {
+        try {
+          await invoke('close_dashboard');
+        } catch (cause) {
+          push({ tone: 'error', title: 'No se pudo cerrar el panel', description: errorMessage(cause) });
+        }
+      }
     } catch (cause) {
       push({
         tone: 'error',
         title: 'No se pudo abrir la WebApp',
         description: errorMessage(cause),
       });
+    } finally {
+      launching.current.delete(app.id);
     }
   };
 
@@ -170,6 +188,11 @@ export function DashboardPage() {
         onNew={openCreate}
         searchShortcut={searchShortcut}
         count={apps.length}
+        closeOnLaunch={closeOnLaunch}
+        onCloseOnLaunchChange={(enabled) => {
+          window.localStorage.setItem('deskwarp:closeOnLaunch', String(enabled));
+          setCloseOnLaunch(enabled);
+        }}
         onOpenData={() => void handleOpenData()}
       >
         <div className="mb-6">
