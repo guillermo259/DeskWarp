@@ -2,12 +2,12 @@
 
 Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya estaba en el código de la documentación preparada para cerrar el MVP. Las entradas de QA reflejan el informe señalado; no implican que se hayan vuelto a ejecutar en esta actualización.
 
-## [0.3.0] — 2026-11-18
+## [1.0.0-beta] — 2026-12-29
 
 ### Rendimiento
 
 - Los accesos directos reutilizan la instancia abierta y recuperan la ventana de una WebApp que ya está en uso. Las solicitudes simultáneas se coordinan durante el arranque.
-- Añadimos la opción **Cerrar panel al abrir una WebApp** para liberar el panel después de abrir la ventana. Se puede recuperar ejecutando DeskWarp de nuevo.
+- Añadimos la opción **Cerrar panel al abrir una WebApp**, activada por defecto. Al desactivarla el panel sigue abierto; si se cerró, se recupera ejecutando DeskWarp de nuevo.
 - En Linux ajustamos la caché de WebKit. En Windows se solicita un menor uso de memoria a WebView2 durante la minimización, pendiente de validación nativa.
 - La detección de metadatos lee hasta el cierre de la cabecera HTML o 400 000 bytes. Los iconos remotos tienen un máximo de 2 MiB que se comprueba durante la descarga. Ambas operaciones reutilizan el cliente HTTP.
 - El panel reutiliza el índice de búsqueda.
@@ -17,6 +17,14 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 - El panel, el favicon y los paquetes de escritorio usan la «W» con flecha verde sobre fondo transparente.
 - Las ventanas de las WebApps usan su propio icono cuando está disponible. DeskWarp limita el tamaño de las imágenes al decodificarlas y utiliza su logo como respaldo.
 - En Linux, las ventanas y sus accesos usan identificadores individuales para evitar que el escritorio confunda una WebApp con otra. Las entradas generadas se actualizan al abrir la WebApp y se retiran al borrarla.
+
+### Correcciones
+
+- El job de publicación encuentra los instaladores y marca como preliminar el release de una versión beta.
+- El paquete `.deb` de una beta usa `~` en su versión, para que `apt` la considere anterior a la versión final.
+- La prueba de Windows abre el puerto de depuración mediante una política del registro, porque WebView2 ignora las variables de entorno en procesos elevados.
+
+## [0.3.0] — 2026-11-18
 
 ### Compatibilidad y compilación
 
