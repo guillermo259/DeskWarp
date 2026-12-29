@@ -9,6 +9,7 @@ from subprocess import Popen
 import threading
 import time
 from urllib.request import urlopen
+import winreg
 
 from PIL import ImageGrab
 import websocket
@@ -27,6 +28,8 @@ CALLBACK = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 pending = threading.Event()
 painted = threading.Event()
 release = threading.Event()
+POLICY = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+APP_ID = "deskwarp.exe"
 
 
 def log(message):
@@ -97,23 +100,42 @@ def visible_content(hwnd, label):
     return matches(10, (18, 55, 190)) and matches(30, (10, 201, 135))
 
 
-def click_open(port, name):
+def set_debug_port(port):
+    """Open (or, with None, close) the CDP port of the next DeskWarp launch.
+
+    WebView2 ignores WEBVIEW2_* environment variables in elevated processes, and
+    hosted runners are elevated. The machine-wide policy is still honoured.
+    """
+    access = winreg.KEY_SET_VALUE | winreg.KEY_WOW64_64KEY
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, POLICY, 0, access) as key:
+        if port is not None:
+            winreg.SetValueEx(key, APP_ID, 0, winreg.REG_SZ,
+                              f"--remote-debugging-port={port}")
+            return
+        try:
+            winreg.DeleteValue(key, APP_ID)
+        except FileNotFoundError:
+            pass
+
+
+def dashboard_targets(port):
+    # Windows takes about 2 s to refuse a closed local port, so wait longer than
+    # that: a port that never opened is then reported as refused.
+    with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as response:
+        targets = json.load(response)
+    return [target for target in targets
+            if target["type"] == "page" and "tauri.localhost" in target["url"]]
+
+
+def evaluate(port, script):
     # Only the dashboard is driven via CDP. Check the WebApp on the desktop,
     # independently of its separate WebView2 process and browser profile.
-    with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as response:
-        targets = json.load(response)
-    for target in targets:
-        if target["type"] != "page" or "tauri.localhost" not in target["url"]:
-            continue
+    for target in dashboard_targets(port):
         ws = websocket.create_connection(target["webSocketDebuggerUrl"],
                                          suppress_origin=True, timeout=3)
         try:
-            selector = 'button[aria-label="Abrir ' + name + '"]'
-            js = ("(() => {const b = document.querySelector(" + json.dumps(selector) +
-                  "); if (!b || !b.getClientRects().length) return false;"
-                  "setTimeout(() => b.click(), 50); return true;})()")
             ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate",
-                                "params": {"expression": js, "returnByValue": True}}))
+                                "params": {"expression": script, "returnByValue": True}}))
             while True:
                 msg = json.loads(ws.recv())
                 if msg.get("id") == 1:
@@ -121,6 +143,21 @@ def click_open(port, name):
         finally:
             ws.close(timeout=1)
     return False
+
+
+def find_button(name, then):
+    selector = json.dumps('button[aria-label="Abrir ' + name + '"]')
+    return ("(() => {const b = document.querySelector(" + selector +
+            "); if (!b || !b.getClientRects().length) return false;" +
+            then + "return true;})()")
+
+
+def has_button(port, name):
+    return evaluate(port, find_button(name, ""))
+
+
+def click_open(port, name):
+    return evaluate(port, find_button(name, "setTimeout(() => b.click(), 50);"))
 
 
 def wait_for(process, description, check, seconds=30):
@@ -137,7 +174,8 @@ def wait_for(process, description, check, seconds=30):
         except (OSError, websocket.WebSocketException, ValueError) as exc:
             last = exc
         time.sleep(0.25)
-    raise TimeoutError(f"{description}: {last}; visible windows: {windows(process.pid)}")
+    raise TimeoutError(f"Timed out waiting for '{description}': {last}; "
+                       f"visible windows: {windows(process.pid)}")
 
 
 def exercise(name, case, direct=False):
@@ -146,23 +184,27 @@ def exercise(name, case, direct=False):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     args = [os.environ["DESKWARP_EXE"]]
-    env = os.environ.copy()
     if direct:
         args.append("--app-id=ready")
-    else:
-        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={port}"
+    set_debug_port(None if direct else port)
     painted.clear()
-    process = Popen(args, env=env)
+    process = Popen(args)
     log(f"{case}: started PID {process.pid}")
     try:
         if not direct:
             panel = wait_for(process, "Dashboard visible",
                              lambda: windows(process.pid).get("DeskWarp"))
-            time.sleep(1)
+            wait_for(process, "Dashboard reachable through the debugging port",
+                     lambda: dashboard_targets(port))
+            wait_for(process, f"Abrir {name} button rendered",
+                     lambda: has_button(port, name))
             capture(panel, case + "-dashboard")
             wait_for(process, f"Clicked Abrir {name}", lambda: click_open(port, name))
         hwnd = wait_for(process, f"{name} visible",
                         lambda: windows(process.pid).get(name))
+        if not direct:
+            wait_for(process, "Dashboard closed after launching",
+                     lambda: "DeskWarp" not in windows(process.pid), 10)
         if case == "loading":
             wait_for(process, "HTTP request still pending", pending.is_set, 5)
             capture(hwnd, case)
@@ -187,6 +229,7 @@ def exercise(name, case, direct=False):
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=5)
+        set_debug_port(None)
 
 
 if __name__ == "__main__":

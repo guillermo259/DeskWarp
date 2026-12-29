@@ -33,6 +33,24 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build the Linux package
         run: npm run tauri:build -- --bundles deb --ci
+      # Debian orders "1.0.0-beta" after "1.0.0". With "~" the final release is
+      # seen as an upgrade over the beta.
+      - name: Use a Debian pre-release version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          case "$version" in
+            *-*) ;;
+            *) echo "Final version $version; nothing to change."; exit 0 ;;
+          esac
+          deb=$(find src-tauri/target/release/bundle/deb -name '*.deb' -print -quit)
+          root=$(mktemp -d)
+          dpkg-deb -R "$deb" "$root/pkg"
+          sed -i "s/^Version: .*/Version: ${version/-/\~}/" "$root/pkg/DEBIAN/control"
+          dpkg-deb --root-owner-group -b "$root/pkg" "$deb"
+          packaged=$(dpkg-deb -f "$deb" Version)
+          echo "Packaged version: $packaged"
+          dpkg --compare-versions "$packaged" lt "${version%%-*}"
       - name: Check the package metadata
         run: |
           set -euo pipefail
@@ -107,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(node -e "process.stdout.write(require('./src-tauri/tauri.conf.json').version)")
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
             echo "Unexpected version '$version' in src-tauri/tauri.conf.json." >&2
             exit 1
           fi
@@ -154,6 +172,9 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
+          # Each artifact keeps its folders (src-tauri/target/...); bring the
+          # installers to the top so they are published without paths.
+          find . -mindepth 2 -type f \( -name '*.deb' -o -name '*.exe' \) -exec mv -t . {} +
           rm -f SHA256SUMS-*.txt
           assets=( *.deb *.exe )
           if [ "${#assets[@]}" -eq 0 ]; then
@@ -173,7 +194,9 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           assets=( *.deb *.exe )
-          gh release create "$TAG" "${assets[@]}" SHA256SUMS.txt \
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$TAG" "${assets[@]}" SHA256SUMS.txt "${flags[@]}" \
             --title "DeskWarp $VERSION" \
             --generate-notes \
             --verify-tag
