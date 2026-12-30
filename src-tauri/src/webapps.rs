@@ -533,6 +533,12 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     crate::configure_cache(&window);
     #[cfg(target_os = "linux")]
     crate::window_icon::identify(&window, &desktop_id).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    if crate::paste_image::needed() {
+        window
+            .with_webview(|webview| crate::paste_image::install(&webview.inner()))
+            .map_err(|error| error.to_string())?;
+    }
 
     // Al cerrar la ventana el aviso ya no tiene sentido; se marca como cargada
     // para que el vigilante no evalúe nada en un webview destruido.

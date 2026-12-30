@@ -29,7 +29,7 @@ mime = "0.3"
 image = { version = "0.25", default-features = false, features = ["ico", "png", "jpeg", "webp"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2"
+webkit2gtk = { version = "2", features = ["v2_40"] }
 gtk = "0.18"
 
 [profile.release]

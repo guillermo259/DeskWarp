@@ -1,6 +1,8 @@
 mod debug;
 mod metadata;
 mod models;
+#[cfg(target_os = "linux")]
+mod paste_image;
 mod paths;
 mod shortcuts;
 mod store;
