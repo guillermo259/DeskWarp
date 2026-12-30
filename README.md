@@ -214,7 +214,7 @@ On **Linux**, pop-ups use WebKit's default context, not the WebApp's profile. A 
 <details>
 <summary><strong>Downloads and loading errors</strong></summary>
 
-Downloads go to the system downloads folder with a safe, unique name (`report.pdf`, `report (1).pdf`).
+Downloads go to the system downloads folder under the name the site proposes, without ever overwriting a file (`report.pdf`, `report (1).pdf`). A system notification tells you when each one finishes or fails.
 
 If a WebApp has not finished loading after 25 seconds, the window offers **Reintentar** (retry) and **Abrir en el navegador** (open in browser). The message goes away if the site finishes loading later.
 

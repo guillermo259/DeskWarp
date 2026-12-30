@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::webview::{DownloadEvent, PageLoadEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_notification::NotificationExt;
 use url::Url;
 
 fn now_ms() -> i64 {
@@ -281,6 +282,12 @@ fn opens_inside_app(app_host: &str, target: &Url) -> bool {
     if target.as_str() == "about:blank" {
         return true;
     }
+    // `blob:https://sitio/…` lo ha creado una página: cuenta su origen. El
+    // navegador del sistema no podría abrirlo.
+    if target.scheme() == "blob" {
+        return Url::parse(target.path())
+            .is_ok_and(|origin| origin.scheme() != "blob" && opens_inside_app(app_host, &origin));
+    }
 
     let Some(target_host) = target.host_str() else {
         return false;
@@ -377,30 +384,56 @@ fn downloads_dir(app: &AppHandle) -> PathBuf {
         .unwrap_or_else(|_| paths::data_dir().unwrap_or_default().join("downloads"))
 }
 
-/// Nombre de archivo seguro y sin colisiones para una descarga.
-fn download_destination(dir: &Path, url: &Url) -> PathBuf {
-    let suggested = url
-        .path_segments()
-        .and_then(|segments| segments.last())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("descarga");
-    let cleaned: String = suggested
+const MAX_NAME_BYTES: usize = 200;
+
+/// Deja un nombre que propone un sitio remoto en algo seguro para cualquier
+/// disco, conservando acentos, espacios y la extensión.
+fn safe_file_name(name: &str) -> Option<String> {
+    let cleaned: String = name
         .chars()
-        .take(120)
-        .map(|character| {
-            if character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_') {
-                character
-            } else {
-                '_'
-            }
-        })
+        // Las marcas de dirección permiten disfrazar la extensión.
+        .filter(|c| !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
         .collect();
-    let cleaned = cleaned.trim_matches('.');
-    let base = if cleaned.is_empty() {
-        "descarga".to_string()
-    } else {
-        cleaned.to_string()
+    let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if cleaned.is_empty() {
+        return None;
+    }
+    let (stem, extension) = match cleaned.rsplit_once('.') {
+        Some((stem, extension)) if extension.len() <= 16 => (stem, format!(".{extension}")),
+        _ => (cleaned, String::new()),
     };
+    let mut end = stem.len().min(MAX_NAME_BYTES - extension.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    let stem = &stem[..end];
+    // Windows reserva estos nombres con cualquier extensión.
+    let device = stem.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (device.len() == 4
+            && (device.starts_with("COM") || device.starts_with("LPT"))
+            && device.ends_with(|c: char| c.is_ascii_digit()));
+    let prefix = if reserved { "_" } else { "" };
+    Some(format!("{prefix}{stem}{extension}"))
+}
+
+/// Destino de una descarga: el nombre que propone el sitio (atributo `download`
+/// o cabecera), que llega en `suggested`; si no hay, el de la URL. Nunca pisa
+/// un archivo existente.
+fn download_destination(dir: &Path, url: &Url, suggested: &Path) -> PathBuf {
+    let from_site = (suggested != dir)
+        .then(|| suggested.file_name().and_then(|name| name.to_str()))
+        .flatten()
+        .and_then(safe_file_name);
+    let from_url = || {
+        url.path_segments()
+            .and_then(|segments| segments.last())
+            .and_then(safe_file_name)
+    };
+    let base = from_site
+        .or_else(from_url)
+        .unwrap_or_else(|| "descarga".to_string());
 
     let candidate = dir.join(&base);
     if !candidate.exists() {
@@ -422,6 +455,25 @@ fn download_destination(dir: &Path, url: &Url) -> PathBuf {
     dir.join(format!("{stem}-{}{extension}", now_ms()))
 }
 
+/// La ventana no muestra nada al descargar: sin este aviso parece que no pasa
+/// nada y se repite la descarga.
+fn announce_download(app: &AppHandle, path: Option<&Path>, success: bool) {
+    let (title, body) = match path.and_then(Path::file_name) {
+        Some(name) if success => (
+            "Descarga completada",
+            format!("{} está en tu carpeta de descargas.", name.to_string_lossy()),
+        ),
+        _ if success => ("Descarga completada", "Está en tu carpeta de descargas.".into()),
+        _ => (
+            "No se pudo descargar el archivo",
+            "Inténtalo de nuevo desde la WebApp.".into(),
+        ),
+    };
+    if let Err(error) = app.notification().builder().title(title).body(body).show() {
+        eprintln!("DeskWarp: no se pudo avisar de la descarga: {error}");
+    }
+}
+
 fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let label = format!("webapp_{}", config.id);
 
@@ -431,6 +483,7 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
     let app_url = url.as_str().to_string();
     let overlay = error_overlay_script(&config.name, &app_url);
     let downloads = downloads_dir(app);
+    let notifier = app.clone();
     let loaded = Arc::new(AtomicBool::new(false));
     let showing_error = Arc::new(AtomicBool::new(false));
     let profile = paths::profiles_dir()?.join(sanitize_token(&config.id));
@@ -454,10 +507,12 @@ fn open_window(app: &AppHandle, config: &WebAppConfig) -> Result<(), String> {
                     eprintln!("DeskWarp: no se pudo crear la carpeta de descargas: {error}");
                     return false;
                 }
-                *destination = download_destination(&downloads, &url);
+                // El motor propone en `destination` el nombre que indica el sitio.
+                *destination = download_destination(&downloads, &url, destination);
                 true
             }
             DownloadEvent::Finished { url, path, success } => {
+                announce_download(&notifier, path.as_deref(), success);
                 if !success {
                     eprintln!("DeskWarp: la descarga de {url} falló");
                 } else if let Some(path) = path {
@@ -1082,38 +1137,74 @@ mod tests {
         assert!(NAVIGATION_SHORTCUTS.contains("history.forward()"));
     }
 
+    /// Ruta que propone el motor: la carpeta de descargas y el nombre del sitio.
+    fn download_path(dir: &Path, url: &str, name: &str) -> PathBuf {
+        download_destination(dir, &Url::parse(url).expect("url"), &dir.join(name))
+    }
+
     #[test]
-    fn downloads_get_a_safe_unique_name() {
-        let sandbox = TestDir::new("downloads");
-        let dir = sandbox.path.join("downloads");
-        fs::create_dir_all(&dir).expect("downloads dir");
-
-        let url = Url::parse("https://example.com/informes/final.pdf?token=1").expect("url");
-        let first = download_destination(&dir, &url);
-        assert_eq!(first.file_name().unwrap(), "final.pdf");
-        assert!(first.starts_with(&dir));
-        fs::write(&first, b"%PDF").expect("existing download");
-
-        let second = download_destination(&dir, &url);
-        assert_eq!(second.file_name().unwrap(), "final (1).pdf");
-
-        let no_name = download_destination(&dir, &Url::parse("https://example.com/").unwrap());
-        assert_eq!(no_name.file_name().unwrap(), "descarga");
-
-        // Un `..` literal lo normaliza la URL; uno codificado se queda en un
-        // solo segmento y no puede escapar de la carpeta.
-        let traversal =
-            download_destination(&dir, &Url::parse("https://example.com/../passwd").unwrap());
-        assert_eq!(traversal.file_name().unwrap(), "passwd");
-        assert!(traversal.starts_with(&dir));
-
-        let encoded = download_destination(
-            &dir,
-            &Url::parse("https://example.com/..%2F..%2Fetc%2Fpasswd").unwrap(),
+    fn downloads_keep_the_name_the_site_proposes() {
+        let sandbox = TestDir::new("download-names");
+        let dir = &sandbox.path;
+        // Los chats descargan desde una URL `blob:` que no tiene nombre.
+        let blob = "blob:https://web.whatsapp.com/2f1c9a0e-1b2d-4c3e-9f00-aaaabbbbcccc";
+        let path = download_path(dir, blob, "Canción número 1 (final).pdf");
+        assert_eq!(path, dir.join("Canción número 1 (final).pdf"));
+        fs::write(&path, b"%PDF").expect("existing download");
+        assert_eq!(
+            download_path(dir, blob, "Canción número 1 (final).pdf"),
+            dir.join("Canción número 1 (final) (1).pdf")
         );
-        let encoded_name = encoded.file_name().unwrap().to_string_lossy().to_string();
-        assert!(!encoded_name.contains('/'));
-        assert!(encoded.starts_with(&dir));
+    }
+
+    #[test]
+    fn downloads_without_a_proposed_name_use_the_url() {
+        let sandbox = TestDir::new("download-fallback");
+        let dir = &sandbox.path;
+        let url = "https://example.com/informes/final.pdf?token=1";
+        assert_eq!(download_path(dir, url, ""), dir.join("final.pdf"));
+        assert_eq!(
+            download_path(dir, "https://example.com/", ""),
+            dir.join("descarga")
+        );
+        assert_eq!(
+            download_path(dir, "blob:https://example.com/", ""),
+            dir.join("descarga")
+        );
+    }
+
+    #[test]
+    fn downloads_cannot_leave_the_folder_or_disguise_themselves() {
+        let sandbox = TestDir::new("download-safety");
+        let dir = &sandbox.path;
+        let url = "blob:https://example.com/";
+        for name in [
+            "../../.bashrc",
+            "..\\..\\autorun.inf",
+            "/etc/passwd",
+            "a\nb\u{0}.txt",
+            "factura\u{202E}fdp.exe",
+        ] {
+            let path = download_destination(dir, &Url::parse(url).unwrap(), Path::new(name));
+            assert_eq!(path.parent(), Some(dir.as_path()), "{name:?}");
+            let saved = path.file_name().unwrap().to_string_lossy().to_string();
+            assert!(!saved.starts_with('.'), "{saved:?}");
+            assert!(!saved.contains(|c: char| c.is_control() || c == '\\' || c == '\u{202E}'));
+        }
+        assert_eq!(safe_file_name("CON.txt").unwrap(), "_CON.txt");
+        assert_eq!(safe_file_name("com1").unwrap(), "_com1");
+        assert_eq!(safe_file_name("contrato.txt").unwrap(), "contrato.txt");
+        assert_eq!(safe_file_name(" ... "), None);
+        let long = safe_file_name(&format!("{}.pdf", "ñ".repeat(300))).unwrap();
+        assert!(long.len() <= MAX_NAME_BYTES && long.ends_with("ñ.pdf"));
+    }
+
+    #[test]
+    fn blob_windows_follow_the_origin_that_created_them() {
+        let blob = |origin: &str| Url::parse(&format!("blob:{origin}/2f1c9a0e")).unwrap();
+        assert!(opens_inside_app("web.whatsapp.com", &blob("https://web.whatsapp.com")));
+        assert!(!opens_inside_app("web.whatsapp.com", &blob("https://evil.example")));
+        assert!(!opens_inside_app("web.whatsapp.com", &Url::parse("blob:null/2f1c").unwrap()));
     }
 
     #[test]

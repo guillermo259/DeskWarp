@@ -6,6 +6,8 @@ Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya est
 
 ### Correcciones
 
+- Las descargas conservan el nombre y la extensión que indica el sitio. Antes, los archivos de chats como WhatsApp se guardaban como `descarga`, sin extensión.
+- Al terminar una descarga aparece una notificación con el nombre del archivo, o el aviso de que falló.
 - En Linux se puede volver a pegar imágenes con Ctrl+V, por ejemplo una captura de pantalla en WhatsApp. WebKitGTK anterior a 2.54 no entrega las imágenes copiadas a la página; DeskWarp lo hace al pulsar las teclas. El menú contextual y arrastrar archivos siguen sin funcionar: usa el botón de adjuntar del sitio.
 
 ## [1.0.0] — 2026-12-29
