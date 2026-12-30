@@ -1,15 +1,16 @@
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { createShortcut, launchWebApp, openDataDir } from '@/api';
+import { createShortcut, launchWebApp, openDataDir, openReleasePage } from '@/api';
 import { Button, Icon } from '@/atoms';
-import { useHotkeys, useToasts, useWebApps } from '@/hooks';
+import { useHotkeys, useToasts, useUpdates, useWebApps } from '@/hooks';
 import {
   AppEditor,
   AppsView,
   DeleteDialog,
   EmptyState,
   ToastsRegion,
+  UpdateBanner,
 } from '@/organisms';
 import { DashboardTemplate } from '@/templates';
 import type { AppView, WebAppConfig, WebAppInput } from '@/types';
@@ -20,6 +21,7 @@ const GRID_SKELETON = Array.from({ length: 6 }, (_, index) => index);
 export function DashboardPage() {
   const { apps, loading, error, reload, createOrUpdate, remove } = useWebApps();
   const { toasts, push, dismiss } = useToasts();
+  const updates = useUpdates();
 
   const [query, setQuery] = useState('');
   const [closeOnLaunch, setCloseOnLaunch] = useState(
@@ -177,6 +179,20 @@ export function DashboardPage() {
     }
   };
 
+  const report = (title: string, cause: unknown) =>
+    push({ tone: 'error', title, description: errorMessage(cause) });
+
+  const handleCheckUpdates = async () => {
+    try {
+      const next = await updates.check();
+      if (!next.available) {
+        push({ tone: 'success', title: 'Estás al día', description: `DeskWarp ${next.current}` });
+      }
+    } catch (cause) {
+      report('No se pudo buscar actualizaciones', cause);
+    }
+  };
+
   return (
     <>
       <DashboardTemplate
@@ -194,7 +210,27 @@ export function DashboardPage() {
           setCloseOnLaunch(enabled);
         }}
         onOpenData={() => void handleOpenData()}
+        updates={updates.status}
+        checkingUpdates={updates.checking}
+        onCheckUpdates={() => void handleCheckUpdates()}
+        onUpdateNoticesChange={(enabled) =>
+          void updates
+            .setNotices(enabled)
+            .catch((cause) => report('No se pudo guardar la preferencia', cause))
+        }
       >
+        {updates.status && updates.available ? (
+          <UpdateBanner
+            current={updates.status.current}
+            available={updates.available}
+            onOpen={() =>
+              void openReleasePage(updates.available as string).catch((cause) =>
+                report('No se pudo abrir la descarga', cause),
+              )
+            }
+            onDismiss={updates.dismiss}
+          />
+        ) : null}
         <div className="mb-6">
           <h1 className="text-display font-semibold tracking-[-0.02em] text-ink">Aplicaciones</h1>
           <p className="mt-1 text-body text-muted">

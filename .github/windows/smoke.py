@@ -30,6 +30,9 @@ painted = threading.Event()
 release = threading.Event()
 POLICY = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 APP_ID = "deskwarp.exe"
+NEWER = "99.0.0"
+UPDATES = Path(os.environ.get("APPDATA", ".")) / "deskwarp" / "updates.json"
+BANNER = json.dumps('[aria-label="Versión nueva disponible"]')
 
 
 def log(message):
@@ -198,6 +201,8 @@ def exercise(name, case, direct=False):
                      lambda: dashboard_targets(port))
             wait_for(process, f"Abrir {name} button rendered",
                      lambda: has_button(port, name))
+            wait_for(process, "Dashboard announces the new version", lambda: evaluate(
+                port, f"!!document.querySelector({BANNER})?.textContent.includes('{NEWER}')"))
             capture(panel, case + "-dashboard")
             wait_for(process, f"Clicked Abrir {name}", lambda: click_open(port, name))
         hwnd = wait_for(process, f"{name} visible",
@@ -212,6 +217,9 @@ def exercise(name, case, direct=False):
             wait_for(process, "JavaScript ran after animation frames", painted.is_set, 12)
             wait_for(process, "Both expected colors visible on screen",
                      lambda: visible_content(hwnd, case), 10)
+        if direct:
+            wait_for(process, "System notification sent for the new version",
+                     lambda: json.loads(UPDATES.read_text(encoding="utf-8")).get("notified") == NEWER, 15)
         if not USER.PostMessageW(hwnd, 0x0010, 0, 0):  # WM_CLOSE
             raise ct.WinError(ct.get_last_error())
         log(f"{case}: requested normal close")
@@ -243,6 +251,10 @@ if __name__ == "__main__":
                 for key, name in [("ready", "Cuentas"), ("pending", "Espera")]]
         with config.open("x", encoding="utf-8") as stream:
             json.dump(apps, stream)
+        # A recent check that found a newer version: no network is needed to see
+        # the notice in the dashboard and the system notification without it.
+        UPDATES.write_text(json.dumps(
+            {"enabled": True, "checkedAt": int(time.time()), "latest": NEWER}), encoding="utf-8")
         failures = []
         for name, case in [("Cuentas", "dashboard"), ("Cuentas", "direct"), ("Espera", "loading")]:
             try:

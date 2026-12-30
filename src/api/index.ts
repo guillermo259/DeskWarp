@@ -8,3 +8,4 @@ export {
   saveWebApp,
 } from './webapps';
 export { fetchSiteMetadata } from './metadata';
+export { getUpdateStatus, openReleasePage, setUpdateNotices } from './updates';

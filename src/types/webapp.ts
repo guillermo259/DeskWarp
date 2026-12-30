@@ -29,3 +29,9 @@ export interface SiteMetadata {
 }
 
 export type AppView = 'grid' | 'list';
+
+export interface UpdateStatus {
+  current: string;
+  enabled: boolean;
+  available: string | null;
+}

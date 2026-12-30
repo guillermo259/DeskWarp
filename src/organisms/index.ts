@@ -7,3 +7,4 @@ export { EmptyState } from './EmptyState';
 export { StatusBar } from './StatusBar';
 export { ToastsRegion } from './ToastsRegion';
 export { Toolbar } from './Toolbar';
+export { UpdateBanner } from './UpdateBanner';

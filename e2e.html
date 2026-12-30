@@ -75,6 +75,18 @@
               return '/tmp/deskwarp-e2e.desktop';
             case 'open_data_dir':
               return null;
+            case 'update_status':
+              return {
+                current: '1.0.0',
+                enabled: localStorage.getItem('deskwarp:e2e:notices') !== 'false',
+                available: localStorage.getItem('deskwarp:e2e:update'),
+              };
+            case 'set_update_notices':
+              localStorage.setItem('deskwarp:e2e:notices', String(args.enabled));
+              return null;
+            case 'open_release_page':
+              window.__E2E_RELEASE__ = args.version;
+              return null;
             case 'import_icon':
               return '/tmp/deskwarp-e2e-icon.png';
             case 'plugin:dialog|open':

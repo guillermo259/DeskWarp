@@ -6,6 +6,7 @@ mod shortcuts;
 mod store;
 #[cfg(test)]
 mod test_support;
+mod updates;
 mod webapps;
 mod window_icon;
 
@@ -183,6 +184,7 @@ pub fn run() {
             });
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
             if let Ok(icons_dir) = paths::icons_dir() {
                 // Los iconos pendientes de una sesión anterior ya no sirven a nadie.
@@ -191,6 +193,8 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             open_requested(app.handle(), webapps::app_id_from(&args))?;
             drop(startup);
+            // Después de abrir las ventanas: así sabe si hay panel donde avisar.
+            updates::watch(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -203,6 +207,9 @@ pub fn run() {
             webapps::list_webapps,
             webapps::open_data_dir,
             webapps::save_webapp,
+            updates::open_release_page,
+            updates::set_update_notices,
+            updates::update_status,
         ])
         .run(tauri::generate_context!())
         .expect("error al ejecutar DeskWarp");

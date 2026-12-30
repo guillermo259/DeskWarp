@@ -296,7 +296,7 @@ fn opens_inside_app(app_host: &str, target: &Url) -> bool {
         })
 }
 
-fn open_in_browser(url: &Url) -> Result<(), String> {
+pub(crate) fn open_in_browser(url: &Url) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let mut command = std::process::Command::new("xdg-open");
     #[cfg(target_os = "macos")]

@@ -1,6 +1,6 @@
 import type { ReactNode, RefObject } from 'react';
 import { StatusBar, Toolbar } from '@/organisms';
-import type { AppView } from '@/types';
+import type { AppView, UpdateStatus } from '@/types';
 
 interface DashboardTemplateProps {
   query: string;
@@ -14,6 +14,10 @@ interface DashboardTemplateProps {
   closeOnLaunch: boolean;
   onCloseOnLaunchChange: (enabled: boolean) => void;
   onOpenData: () => void;
+  updates: UpdateStatus | null;
+  checkingUpdates: boolean;
+  onCheckUpdates: () => void;
+  onUpdateNoticesChange: (enabled: boolean) => void;
   children: ReactNode;
 }
 
@@ -29,6 +33,10 @@ export function DashboardTemplate({
   closeOnLaunch,
   onCloseOnLaunchChange,
   onOpenData,
+  updates,
+  checkingUpdates,
+  onCheckUpdates,
+  onUpdateNoticesChange,
   children,
 }: DashboardTemplateProps) {
   return (
@@ -50,6 +58,10 @@ export function DashboardTemplate({
         onOpenData={onOpenData}
         closeOnLaunch={closeOnLaunch}
         onCloseOnLaunchChange={onCloseOnLaunchChange}
+        updates={updates}
+        checkingUpdates={checkingUpdates}
+        onCheckUpdates={onCheckUpdates}
+        onUpdateNoticesChange={onUpdateNoticesChange}
       />
     </div>
   );
