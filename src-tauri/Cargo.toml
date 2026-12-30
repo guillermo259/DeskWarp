@@ -1,6 +1,7 @@
 [package]
 name = "deskwarp"
-version = "1.0.0-beta.1"
+version = "1.0.0"
+license = "MIT"
 description = "Convierte sitios web en aplicaciones de escritorio independientes"
 authors = ["DeskWarp"]
 edition = "2021"

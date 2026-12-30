@@ -2,7 +2,13 @@
 
 Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya estaba en el código de la documentación preparada para cerrar el MVP. Las entradas de QA reflejan el informe señalado; no implican que se hayan vuelto a ejecutar en esta actualización.
 
-## [1.0.0-beta.1] — 2026-12-29
+## [1.0.0] — 2026-12-29
+
+### Novedades
+
+- DeskWarp avisa cuando hay una versión nueva en GitHub: un aviso en el panel y, si solo tienes WebApps abiertas, una notificación del sistema una vez por versión. Se consulta como mucho una vez al día y se puede desactivar. El botón con la versión en la barra inferior busca al momento. No descarga ni instala nada por su cuenta.
+- Publicamos el proyecto con licencia MIT.
+- README en inglés con capturas, instalación desde los releases y mediciones frente a Chrome.
 
 ### Correcciones
 
