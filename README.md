@@ -1,190 +1,362 @@
-# DeskWarp
+<!-- Improved compatibility of back to top link -->
+<a id="readme-top"></a>
 
-DeskWarp convierte sitios web en aplicaciones de escritorio independientes. Cada WebApp se abre en su propia ventana y tiene configurado un directorio de datos propio para su navegación. El proyecto usa Tauri 2 y Rust para la aplicación de escritorio, y React, TypeScript y Tailwind CSS para el dashboard.
+[![Contributors][contributors-shield]][contributors-url]
+[![Forks][forks-shield]][forks-url]
+[![Stargazers][stars-shield]][stars-url]
+[![Issues][issues-shield]][issues-url]
+[![License][license-shield]][license-url]
 
-## Estado del proyecto
+<!-- PROJECT LOGO -->
+<br />
+<div align="center">
+  <a href="https://github.com/guillermo259/DeskWarp">
+    <img src="images/logo.png" alt="DeskWarp logo" width="80">
+  </a>
 
-DeskWarp está en desarrollo. El MVP se validará en **Linux y Windows** usando la misma versión: el propietario del proyecto probará Linux y un amigo probará Windows.
+  <h3 align="center">DeskWarp</h3>
 
-El código ya incluye el dashboard, la gestión de WebApps, la detección de título e icono, los perfiles por aplicación y el lanzamiento independiente. La experiencia de Linux tiene pruebas registradas; la compilación de Windows, su instalador `.exe` y el acceso directo nativo `.lnk` aún deben validarse en Windows.
+  <p align="center">
+    Turn any website into a standalone desktop app, each with its own window, icon and browsing profile.
+    <br />
+    <a href="https://github.com/guillermo259/DeskWarp"><strong>Explore the docs »</strong></a>
+    <br />
+    <br />
+    <a href="https://github.com/guillermo259/DeskWarp/releases/latest">Download</a>
+    &middot;
+    <a href="https://github.com/guillermo259/DeskWarp/issues/new?labels=bug">Report Bug</a>
+    &middot;
+    <a href="https://github.com/guillermo259/DeskWarp/issues/new?labels=enhancement">Request Feature</a>
+  </p>
+</div>
 
-Los resultados existentes y las tareas pendientes están en el [informe de QA](.documents/QA_FASE1_E2E.md) y el [roadmap de métricas y validación](.documents/ROADMAP_QA_METRICAS_DESKWARP.md). La última QA documentada (11/11/2026) registra 14 pruebas Rust aprobadas y pruebas de interfaz en navegador; la edición y el borrado desde la UI nativa aún no estaban verificados. También queda por reproducir una pantalla blanca observada en X11/XWayland.
+<!-- TABLE OF CONTENTS -->
+<details>
+  <summary>Table of Contents</summary>
+  <ol>
+    <li><a href="#about-the-project">About The Project</a>
+      <ul><li><a href="#built-with">Built With</a></li></ul>
+    </li>
+    <li><a href="#getting-started">Getting Started</a>
+      <ul>
+        <li><a href="#prerequisites">Prerequisites</a></li>
+        <li><a href="#installation">Installation</a></li>
+      </ul>
+    </li>
+    <li><a href="#usage">Usage</a></li>
+    <li><a href="#performance">Performance</a></li>
+    <li><a href="#roadmap">Roadmap</a></li>
+    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#license">License</a></li>
+    <li><a href="#contact">Contact</a></li>
+    <li><a href="#acknowledgments">Acknowledgments</a></li>
+  </ol>
+</details>
 
-## Qué permite hacer
+## About The Project
 
-- Crear, editar, buscar, abrir y eliminar WebApps desde un dashboard en cuadrícula o lista.
-- Detectar el título y el favicon de un sitio y elegir un icono personalizado.
-- Ajustar el User-Agent e inyectar CSS o JavaScript personalizados.
-- Configurar un directorio de datos por WebApp para cookies, almacenamiento web y caché; el aislamiento efectivo aún debe confirmarse con pruebas nativas.
-- Crear accesos `.desktop` en Linux y `.lnk` en Windows, y lanzar una WebApp con `--app-id=<id>`. Los accesos existentes se actualizan al editar la WebApp y se eliminan al borrarla. La implementación de Windows está pendiente de validación nativa.
-- Descargar archivos a la carpeta de descargas del sistema, con un nombre seguro y único.
-- Volver y avanzar con Alt+Izquierda y Alt+Derecha dentro de una WebApp.
-- Ver una página de error con Reintentar y Abrir en el navegador cuando el sitio no termina de cargar.
-- Reutilizar la instancia que ya está abierta: lanzar una WebApp desde su acceso directo abre su ventana en ese mismo proceso, en lugar de arrancar otra copia de GTK y WebKit.
-- Abrir las ventanas nuevas de un sitio dentro de la app o en el navegador según el dominio y el flujo de inicio de sesión.
+[![DeskWarp dashboard][product-screenshot]](https://github.com/guillermo259/DeskWarp/releases/latest)
 
-El contenido de cada WebApp lo sirve el sitio web remoto dentro de la vista web nativa del sistema. Las opciones de JavaScript personalizado ejecutan código en ese sitio; úsalas solo con sitios de confianza. DeskWarp no necesita una cuenta ni un servicio remoto propio para guardar la configuración.
+Web apps that live in browser tabs get lost among other tabs, share cookies with everything else and need the whole browser running. DeskWarp gives each site its own window, taskbar icon, menu shortcut and data folder, using the web view that ships with your system instead of bundling a browser.
 
-## Cómo reducir el consumo
+- Create, edit, search and delete WebApps from a grid or list dashboard.
+- Detect the site title and icon, or pick your own.
+- Keep cookies, storage and cache separate per WebApp, so two accounts of the same service can stay signed in.
+- Add menu shortcuts that open a WebApp directly, without loading the dashboard.
+- Set a custom User-Agent and inject your own CSS or JavaScript.
+- Get told when a new DeskWarp version is published.
 
-Para trabajar con una sola WebApp, usa su acceso directo. DeskWarp abre el sitio sin cargar el panel. Si eliges la aplicación desde el panel, este se cierra al abrirla. Para mantenerlo abierto, desactiva **Cerrar panel al abrir una WebApp** en la barra inferior; la preferencia se guarda en el equipo. Al volver a ejecutar DeskWarp puedes recuperar el panel sin cerrar el sitio.
+Linux and Windows are supported. The interface is currently in Spanish.
 
-Los accesos directos envían la solicitud a la instancia abierta. Volver a abrir la misma WebApp recupera su ventana y cada aplicación distinta conserva su propio perfil. En Linux esta coordinación necesita el bus de sesión D-Bus. Sin él pueden iniciarse copias independientes.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-En Linux se limita la caché de WebKit y se evita guardar páginas completas en el historial de navegación. Volver atrás puede requerir recargar contenido. En Windows, si WebView2 admite el ajuste, DeskWarp solicita menos memoria cuando minimizas la ventana y restablece el nivel normal cuando la recuperas. El ahorro depende del contenido y del motor.
+### Built With
 
-## Tecnologías
+[![Tauri][tauri-shield]][tauri-url]
+[![Rust][rust-shield]][rust-url]
+[![React][react-shield]][react-url]
+[![TypeScript][typescript-shield]][typescript-url]
+[![Vite][vite-shield]][vite-url]
+[![Tailwind CSS][tailwind-shield]][tailwind-url]
 
-- **Escritorio y backend:** Tauri 2, Rust y WebView nativo del sistema.
-- **Interfaz:** React 18, TypeScript, Vite, Tailwind CSS y Lucide.
-- **Configuración:** archivo JSON local con `serde`.
-- **Plataformas del MVP:** Linux y Windows. macOS no forma parte de esta entrega.
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Requisitos para desarrollar
+## Getting Started
 
-- Node.js 20 o posterior y npm.
-- Rust estable reciente y Cargo. Tauri y el complemento de instancia única requieren al menos Rust 1.90.
-- En Linux, bibliotecas de desarrollo de WebKitGTK, GTK, libsoup, Ayatana AppIndicator, librsvg y libxdo, además de OpenSSL, `pkg-config` y `patchelf`.
-- En Windows, para compilar localmente: Rust para MSVC, Microsoft C++ Build Tools con **Desktop development with C++**, y WebView2. También se puede compilar Windows en un runner de CI; consulta el [roadmap Linux y Windows](.documents/ROADMAP_MVP_LINUX_WINDOWS.md).
+Most people only need the installer from the [latest release](https://github.com/guillermo259/DeskWarp/releases/latest). Build from source if you want to change the code.
 
-### Preparar Linux en Ubuntu o Debian
+### Prerequisites
+
+To **run** DeskWarp:
+
+- **Linux:** a 64-bit Debian or Ubuntu based distribution. `apt` installs WebKitGTK and GTK for you.
+- **Windows:** 64-bit Windows with the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), which recent versions of Windows already include.
+
+To **build** DeskWarp:
+
+- Node.js 20 or later and npm.
+- A recent stable Rust toolchain (1.90 or later).
+- On Ubuntu or Debian:
+
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
+    libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev \
+    librsvg2-dev libxdo-dev libssl-dev pkg-config patchelf
+  ```
+
+- On Windows: Rust for MSVC, Microsoft C++ Build Tools with **Desktop development with C++**, and WebView2.
+
+### Installation
+
+**From a release**
+
+1. Download the installer and `SHA256SUMS.txt` from the [latest release](https://github.com/guillermo259/DeskWarp/releases/latest).
+2. Check the download (Linux):
+
+   ```bash
+   sha256sum -c --ignore-missing SHA256SUMS.txt
+   ```
+
+3. Install it.
+   - Linux: `sudo apt install ./DeskWarp_*_amd64.deb`
+   - Windows: run `DeskWarp_*_x64-setup.exe`. The installer is not code-signed, so SmartScreen may show a warning.
+
+**From source**
+
+1. Clone the repository.
+
+   ```bash
+   git clone https://github.com/guillermo259/DeskWarp.git
+   cd DeskWarp
+   ```
+
+2. Install the JavaScript dependencies.
+
+   ```bash
+   npm ci
+   ```
+
+3. Run the app in development mode.
+
+   ```bash
+   npm run tauri:dev
+   ```
+
+4. Or build the installers. They are written to `src-tauri/target/release/bundle/`.
+
+   ```bash
+   npm run tauri:build
+   ```
+
+If Homebrew's `pkg-config` cannot find the system libraries on Linux, prefix the commands with `PKG_CONFIG=/usr/bin/pkg-config`. No API keys or environment variables are needed.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Usage
+
+1. Open DeskWarp and click **Nueva WebApp** (or press `Ctrl+N`).
+2. Type the address. DeskWarp fills in the name and icon when it can.
+3. Click **Abrir** to launch it, or use the card menu to create a shortcut.
+
+<div align="center">
+  <img src="images/new-webapp.png" alt="New WebApp dialog" width="720">
+</div>
+
+A shortcut runs DeskWarp with the WebApp id, which you can also do from a terminal:
 
 ```bash
-sudo apt install libwebkit2gtk-4.1-dev libjavascriptcoregtk-4.1-dev \
-  libsoup-3.0-dev libgtk-3-dev libayatana-appindicator3-dev \
-  librsvg2-dev libxdo-dev libssl-dev pkg-config patchelf
+deskwarp --app-id=whatsapp
 ```
 
-Instala las dependencias de JavaScript y abre la aplicación de escritorio:
+If DeskWarp is already running, the command opens the window in that same process.
 
-```bash
-npm ci
-PKG_CONFIG=/usr/bin/pkg-config npm run tauri:dev
-```
+WebApps load remote sites inside your system's web view. Custom JavaScript runs inside that site, so only add it to sites you trust. DeskWarp needs no account and stores its configuration on your computer.
 
-Si `pkg-config` ya apunta a las bibliotecas del sistema, puedes ejecutar `npm run tauri:dev` directamente. En Linux, el comando explícito `PKG_CONFIG=/usr/bin/pkg-config` ayuda cuando el `pkg-config` de Homebrew no encuentra los paquetes del sistema.
+<details>
+<summary><strong>Where your data is stored</strong></summary>
 
-Para compilar solo la interfaz web:
-
-```bash
-npm run build
-```
-
-Para crear los paquetes de escritorio Linux:
-
-```bash
-PKG_CONFIG=/usr/bin/pkg-config npm run tauri:build
-```
-
-Los artefactos se guardan bajo `src-tauri/target/release/bundle/`. Según el entorno de compilación y Tauri, pueden incluir `.deb`, `.rpm` o AppImage.
-
-### Compilar para Windows
-
-La compilación de Windows debe ejecutarse en un equipo Windows o en un runner de Windows de CI. El [roadmap Linux y Windows](.documents/ROADMAP_MVP_LINUX_WINDOWS.md) describe el instalador NSIS, las tareas pendientes y los criterios para entregar una alpha. Para desarrollo local, Tauri requiere las herramientas C++ de Microsoft y WebView2; el probador solo necesita recibir el instalador generado.
-
-El instalador Windows `.exe` todavía no se ha generado ni validado. Las builds de prueba podrían mostrar un aviso de SmartScreen si no están firmadas.
-
-### Compilación en GitHub Actions
-
-El flujo [Build Linux and Windows](.github/workflows/build.yml) prepara un paquete `.deb` de Linux y un instalador `.exe` de Windows desde el mismo commit. Se ejecuta al subir cambios o abrir una solicitud de cambios hacia `main` o `develop`. También se puede iniciar manualmente desde **Actions** cuando el archivo del flujo está presente en la rama predeterminada del repositorio. Cada trabajo ejecuta las pruebas Rust y guarda su paquete con un SHA-256 como artefacto durante 14 días. La primera ejecución generó el paquete Linux; la compilación de Windows sigue pendiente de confirmarse.
-
-## Dónde se guardan los datos
-
-La configuración y los perfiles se guardan localmente, en directorios determinados por el sistema operativo:
-
-| Datos | Linux | Windows |
+| Data | Linux | Windows |
 |---|---|---|
-| Configuración | `~/.config/deskwarp/apps.json` | `%APPDATA%\deskwarp\apps.json` |
-| Perfiles | `~/.local/share/deskwarp/profiles/<id>` | `%APPDATA%\deskwarp\profiles\<id>` |
-| Iconos | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
-| Accesos directos | `~/.local/share/applications/deskwarp-<id>.desktop` | Carpeta `DeskWarp` dentro del menú Inicio del usuario; pendiente de validación nativa |
-| Descargas | Carpeta de descargas del sistema | Carpeta de descargas del sistema |
+| Configuration | `~/.config/deskwarp/apps.json` | `%APPDATA%\deskwarp\apps.json` |
+| Profiles | `~/.local/share/deskwarp/profiles/<id>` | `%APPDATA%\deskwarp\profiles\<id>` |
+| Icons | `~/.local/share/deskwarp/icons` | `%APPDATA%\deskwarp\icons` |
+| Shortcuts | `~/.local/share/applications/deskwarp-<id>.desktop` | `DeskWarp` folder in the user's Start menu |
+| Downloads | System downloads folder | System downloads folder |
 
-Eliminar una WebApp quita su configuración, su icono, su acceso directo y su perfil de navegación (`profiles/<id>`), de modo que una WebApp nueva no hereda cookies ni sesiones antiguas.
+Deleting a WebApp removes its configuration, icon, shortcut and profile, so a new WebApp never inherits old cookies or sessions.
 
-Las ventanas aceptan iconos PNG, ICO, JPEG y WebP de hasta 2 MiB y 2048 × 2048 píxeles. Si falta el archivo o falla la decodificación, la ventana usa el logo de DeskWarp.
+Window icons can be PNG, ICO, JPEG or WebP, up to 2 MiB and 2048 × 2048 pixels. If a file is missing or cannot be decoded, the window uses the DeskWarp logo. On Linux each WebApp has its own window identifier and `.desktop` entry, which stays hidden in the menu until you create a shortcut. On Windows the Start menu shortcut needs an `.ico` file to show a custom icon.
 
-En Linux, cada WebApp tiene un identificador de ventana propio. Al abrirla, DeskWarp actualiza su archivo `.desktop` para que el escritorio encuentre el icono, incluido SVG si el entorno lo admite. La entrada queda oculta en el menú hasta que elijas crear el acceso directo. Al borrar la WebApp se elimina su entrada administrada.
+WebApps share one DeskWarp process but not a session: every window uses its own profile folder.
 
-En Windows, el acceso del menú Inicio requiere un archivo `.ico` para mostrar el icono personalizado. Con otros formatos utiliza el de DeskWarp. La actualización y la eliminación de los accesos ya creados están implementadas y pendientes de validación nativa en Windows.
+</details>
 
-Compartir proceso no significa compartir sesión: cada ventana sigue abriéndose con su propio `profiles/<id>`, así que dos WebApps en la misma instancia mantienen cookies, almacenamiento y caché separados. La instancia única solo evita arrancar otra copia de GTK y WebKit.
+<details>
+<summary><strong>Pop-ups and external links</strong></summary>
 
-## Popups y enlaces externos
+When a site opens a new window (`window.open` or `target="_blank"`), DeskWarp decides where it goes:
 
-Cuando un sitio abre una ventana nueva (`window.open`, enlaces con `target="_blank"`), DeskWarp decide dónde mostrarla:
-
-| Caso | Dónde se abre |
+| Case | Opens in |
 |---|---|
-| El mismo dominio de la WebApp o un subdominio | Dentro de la app, en una ventana nueva |
-| `about:blank` (los flujos de OAuth suelen abrir primero una ventana vacía) | Dentro de la app |
-| Inicio de sesión de Google, Microsoft o Apple | Dentro de la app |
-| Cualquier otro dominio | En el navegador del sistema |
+| The WebApp's domain or a subdomain | A new window inside the app |
+| `about:blank` (OAuth flows often start with an empty window) | Inside the app |
+| Google, Microsoft or Apple sign-in | Inside the app |
+| Any other domain | Your default browser |
 
-Los inicios de sesión se quedan dentro de la app porque necesitan conservar `window.opener` para devolver el token; si se abrieran en el navegador, el login terminaría fuera y la WebApp seguiría sin sesión.
+Sign-in windows stay inside the app because they need `window.opener` to return the token. Links to other domains in the same window also open in the browser. Forms, scripts and redirects are left alone, so redirect-based sign-ins keep working. Pop-ups from other identity providers (Okta, Auth0, your own SSO) open in the browser and may not return to the app.
 
-Con la ventana enfocada, **Alt+Izquierda** vuelve y **Alt+Derecha** avanza en el historial; sirve para deshacer una redirección de inicio de sesión que dejó la ventana fuera del sitio.
+`Alt+Left` and `Alt+Right` go back and forward in a WebApp window.
 
-Los enlaces que no piden una ventana nueva y apuntan a otro dominio se abren en el navegador del sistema, así que ya no te sacan de la WebApp. La guarda solo actúa sobre clics en enlaces: los formularios, los scripts y las redirecciones no se tocan, de modo que los inicios de sesión que dependen de una redirección siguen funcionando. Si un sitio usa un proveedor de identidad distinto de los tres anteriores (Okta, Auth0, un SSO propio), su popup se abrirá en el navegador y puede que el inicio de sesión no vuelva a la app.
+On **Linux**, pop-ups use WebKit's default context, not the WebApp's profile. A sign-in pop-up may ask for your credentials again, and two WebApps of the same site could share cookies between their pop-ups (never between their main windows). On **Windows**, pop-ups are expected to share the WebApp's profile; this has not been verified on real hardware yet.
 
-### Qué esperar en cada sistema
+</details>
 
-- **Windows (WebView2):** al permitir la ventana nueva, WebView2 la abre con el mismo entorno que la WebApp. Lo esperado es que comparta el perfil y la sesión, pero está pendiente de validación nativa: al probar, anota si el popup de login reutiliza las cuentas ya abiertas o las vuelve a pedir.
-- **Linux (WebKitGTK):** los popups se crean con el contexto por defecto de WebKit, **no** con el `data_directory` de la WebApp. Al probar, esto significa que:
-  - El popup no comparte cookies ni sesión con la ventana principal, así que puede pedir las credenciales otra vez aunque ya estuvieras dentro.
-  - Dos WebApps del mismo sitio podrían compartir cookies **entre sus popups** (nunca en sus ventanas principales). Es una limitación de wry 0.57; la ventana principal de cada WebApp sigue usando su perfil aislado.
+<details>
+<summary><strong>Downloads and loading errors</strong></summary>
 
-## Descargas y errores de carga
+Downloads go to the system downloads folder with a safe, unique name (`report.pdf`, `report (1).pdf`).
 
-Las descargas se guardan en la carpeta de descargas del sistema, con un nombre seguro y único (`informe.pdf`, `informe (1).pdf`).
+If a WebApp has not finished loading after 25 seconds, the window offers **Reintentar** (retry) and **Abrir en el navegador** (open in browser). The message goes away if the site finishes loading later.
 
-Si una WebApp sigue sin terminar de cargar a los 25 segundos, la ventana muestra una página de error con **Reintentar** y **Abrir en el navegador**. Si el sitio termina de cargar después, el aviso se retira solo. En Windows, WebView2 suele mostrar además su propia página de error cuando la conexión falla de inmediato.
+</details>
 
-No hay notificaciones del sistema: el ajuste `enableNotifications` nunca llegó a implementarse y se retiró del modelo para no arrastrar estado muerto.
+<details>
+<summary><strong>Using less memory</strong></summary>
 
-## Modo debug
+For a single WebApp, use its shortcut: the dashboard is never loaded. When you open a WebApp from the dashboard, the dashboard closes. To keep it open, turn off **Cerrar panel al abrir una WebApp** in the bottom bar.
 
-Para diagnosticar un fallo de arranque o de una ventana, arranca DeskWarp con `--debug` o con la variable `DESKWARP_DEBUG=1`. En Windows se abre una consola con los mensajes del proceso (el binario normal no tiene ninguna) y las ventanas habilitan sus herramientas de desarrollo, que se abren con **F12**, **Ctrl+Shift+I** o clic derecho > **Inspeccionar**.
+On Linux DeskWarp limits the WebKit cache and does not keep whole pages in the back-forward history, so going back may reload content. On Windows it asks WebView2 to use less memory while a window is minimized; the saving has not been measured.
 
-```powershell
-"C:\ruta\a\deskwarp.exe" --debug
-```
+</details>
 
-Cierra primero cualquier DeskWarp abierto: la instancia única reenvía los argumentos a la copia que ya está en marcha y el modo no cambia. Sin modo debug las herramientas de desarrollo quedan deshabilitadas aunque el binario las incluya.
+<details>
+<summary><strong>Update notices</strong></summary>
 
-## Medir memoria y arranque
+DeskWarp asks GitHub for new releases at most once a day. It shows a banner in the dashboard or, if only WebApps are open, one system notification per version. Nothing is downloaded or installed automatically.
 
-`scripts/memory-baseline.sh` mide el PSS por proceso y el tiempo hasta el primer `WebProcess` en tres escenarios: dashboard solo, una WebApp y tres WebApps. Usa el binario release y necesita una sesión gráfica; cierra antes cualquier DeskWarp abierto.
+Turn it off with **Avisar de versiones nuevas** in the bottom bar. The version button next to it checks right away. Stable versions are only told about other stable versions.
+
+</details>
+
+<details>
+<summary><strong>Debug mode</strong></summary>
+
+Start DeskWarp with `--debug` or `DESKWARP_DEBUG=1` to enable developer tools (`F12`, `Ctrl+Shift+I` or right click > Inspect). On Windows it also opens a console with the process messages.
+
+Close any running DeskWarp first: a second launch hands its arguments to the running copy, which keeps its mode.
+
+</details>
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Performance
+
+WhatsApp Web as a DeskWarp WebApp compared with the same site installed as a Chrome app, measured on 29 December 2026.
+
+| Measure | DeskWarp | Chrome app |
+|---|---|---|
+| RAM (PSS) | **1.0 GB** | 1.4 GB |
+| Idle CPU (% of one core) | 17–34 % | **9–17 %** |
+| CPU time in the first minute | **50 s** | 83 s |
+| Window appears | 1.8 s | 1.9 s |
+| Loading settles | **20 s** | 27 s |
+| Application on disk | **11 MB** plus the system WebKitGTK | 470 MB |
+| WhatsApp data on disk | **235 MB** | 677 MB |
+| Processes | **4** | 21–24 |
+
+> [!IMPORTANT]
+> The RAM figure assumes Chrome is closed. In Chrome the WhatsApp page itself used about 0.6 GB; the rest was the browser and its extensions. If you already browse with Chrome, adding WhatsApp to it will likely cost less memory than DeskWarp. This is an estimate from the per-process figures, not a separate measurement.
+
+<details>
+<summary><strong>How it was measured</strong></summary>
+
+- AMD Ryzen 5 PRO 3400G (8 threads), 29 GB RAM, Ubuntu 26.04 with KDE Plasma on Wayland.
+- DeskWarp 1.0.0-beta with WebKitGTK 2.52.6, and Google Chrome 159 with an everyday profile and its extensions.
+- Both signed in to WhatsApp, started cold with Chrome closed.
+- RAM and idle CPU: 5 runs. First-minute CPU: 3 runs. Window and loading times: 2 to 5 runs.
+- "Loading settles" is when CPU use drops below 60 % of one core for 5 seconds. It is not the moment the chat list appears.
+- Chrome's data includes 511 MB of cache built up over time.
+
+This is one machine and one site, so treat the numbers as a reference. `scripts/memory-baseline.sh` and `scripts/startup-baseline.sh` let you measure your own setup on Linux:
 
 ```bash
 npm run tauri:build -- --no-bundle
 scripts/memory-baseline.sh --apps 3
-```
-
-`scripts/startup-baseline.sh` mide el arranque en frío (tiempo hasta el primer `WebProcess` y hasta la primera ventana visible, con `xdotool`) y el lanzamiento en caliente por instancia única. No vacía la caché del sistema, así que las repeticiones no son tan frías como la primera.
-
-```bash
 scripts/startup-baseline.sh --runs 5
 ```
 
-## Pruebas manuales
+</details>
 
-La próxima alpha se probará en ambos sistemas y sobre la misma fuente y versión:
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-- El propietario prueba Linux con la [guía Linux](.documents/PRUEBAS_LINUX.md).
-- Su amigo prueba Windows con el instalador y la [guía Windows](.documents/PRUEBAS_WINDOWS.md).
+## Roadmap
 
-Los dos informes deben aprobar los flujos esenciales para dar por cerrado el MVP. Las guías incluyen creación, edición, persistencia, ventanas, accesos directos, sesiones separadas y reporte de incidencias.
+- [x] Dashboard to create, edit, search and delete WebApps
+- [x] Isolated profile per WebApp
+- [x] Menu shortcuts on Linux and Windows
+- [x] Single instance and per-window icons
+- [x] Pop-up, external link, download and load error handling
+- [x] `.deb` and Windows installers built, tested and published by CI
+- [x] New version notices
+- [ ] Manual validation on real Windows hardware (shortcuts, pop-up sessions, memory saving)
 
-## Documentación del proyecto
+The changes in each version are in the [changelog](CHANGELOG.md) (Spanish). See the [open issues](https://github.com/guillermo259/DeskWarp/issues) for proposed features and known problems.
 
-- [Roadmap para cerrar el MVP Linux y Windows](.documents/ROADMAP_MVP_LINUX_WINDOWS.md)
-- [Roadmap de métricas y QA](.documents/ROADMAP_QA_METRICAS_DESKWARP.md)
-- [Informe de QA Fase 1](.documents/QA_FASE1_E2E.md)
-- [Requisitos de producto (PRD)](.documents/prd_deskwarp_espa_ol.md)
-- [Requisitos técnicos (TRD)](.documents/trd_deskwarp_espa_ol.md)
-- [Changelog](CHANGELOG.md)
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Alcance posterior
+## Contributing
 
-La bandeja del sistema, las notificaciones nativas, la sincronización, las actualizaciones automáticas y los benchmarks completos se dejan para después del MVP. Las metas de rendimiento del PRD aún deben medirse; no se consideran resultados alcanzados.
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+4. Push to the Branch (`git push origin feature/AmazingFeature`)
+5. Open a Pull Request against `develop`
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## License
+
+Distributed under the MIT License. See [`LICENSE.txt`](LICENSE.txt) for more information.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Contact
+
+Guillermo Hernandez ([@guillermo259](https://github.com/guillermo259))
+
+Project Link: [https://github.com/guillermo259/DeskWarp](https://github.com/guillermo259/DeskWarp)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+## Acknowledgments
+
+* [Tauri](https://tauri.app)
+* [Choose an Open Source License](https://choosealicense.com)
+* [Img Shields](https://shields.io)
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
+<!-- MARKDOWN LINKS & IMAGES -->
+[contributors-shield]: https://img.shields.io/github/contributors/guillermo259/DeskWarp.svg?style=for-the-badge
+[contributors-url]: https://github.com/guillermo259/DeskWarp/graphs/contributors
+[forks-shield]: https://img.shields.io/github/forks/guillermo259/DeskWarp.svg?style=for-the-badge
+[forks-url]: https://github.com/guillermo259/DeskWarp/network/members
+[stars-shield]: https://img.shields.io/github/stars/guillermo259/DeskWarp.svg?style=for-the-badge
+[stars-url]: https://github.com/guillermo259/DeskWarp/stargazers
+[issues-shield]: https://img.shields.io/github/issues/guillermo259/DeskWarp.svg?style=for-the-badge
+[issues-url]: https://github.com/guillermo259/DeskWarp/issues
+[license-shield]: https://img.shields.io/github/license/guillermo259/DeskWarp.svg?style=for-the-badge
+[license-url]: https://github.com/guillermo259/DeskWarp/blob/main/LICENSE.txt
+[product-screenshot]: images/dashboard.png
+[tauri-shield]: https://img.shields.io/badge/Tauri_2-24C8D8?style=for-the-badge&logo=tauri&logoColor=white
+[tauri-url]: https://tauri.app
+[rust-shield]: https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white
+[rust-url]: https://www.rust-lang.org
+[react-shield]: https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB
+[react-url]: https://react.dev
+[typescript-shield]: https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white
+[typescript-url]: https://www.typescriptlang.org
+[vite-shield]: https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white
+[vite-url]: https://vite.dev
+[tailwind-shield]: https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white
+[tailwind-url]: https://tailwindcss.com
