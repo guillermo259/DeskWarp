@@ -65,6 +65,9 @@ jobs:
           echo '--- control ---'
           dpkg-deb -f "$deb"
           grep -qx 'Categories=Utility;' "$entry"
+          # KDE compares it with the executable name, shared by every window: WebApps
+          # would be shown with the DeskWarp name and icon.
+          if grep -q '^StartupWMClass=' "$entry"; then echo 'The launcher must not declare StartupWMClass.'; exit 1; fi
           desktop-file-validate "$entry"
       - name: Record checksum
         run: sha256sum src-tauri/target/release/bundle/deb/*.deb > SHA256SUMS-linux.txt

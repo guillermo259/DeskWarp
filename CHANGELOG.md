@@ -2,6 +2,12 @@
 
 Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya estaba en el código de la documentación preparada para cerrar el MVP. Las entradas de QA reflejan el informe señalado; no implican que se hayan vuelto a ejecutar en esta actualización.
 
+## [1.0.0-beta.1] — 2026-12-29
+
+### Correcciones
+
+- En KDE, las ventanas de las WebApps vuelven a mostrar su nombre e icono en la barra de tareas al instalar el `.deb`. El lanzador de DeskWarp ya no declara `StartupWMClass`.
+
 ## [1.0.0-beta] — 2026-12-29
 
 ### Rendimiento
