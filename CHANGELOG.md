@@ -2,6 +2,12 @@
 
 Cambios destacados de DeskWarp. Este registro separa la funcionalidad que ya estaba en el código de la documentación preparada para cerrar el MVP. Las entradas de QA reflejan el informe señalado; no implican que se hayan vuelto a ejecutar en esta actualización.
 
+## [1.0.1] — 2026-12-29
+
+### Correcciones
+
+- En Linux se puede volver a pegar imágenes con Ctrl+V, por ejemplo una captura de pantalla en WhatsApp. WebKitGTK anterior a 2.54 no entrega las imágenes copiadas a la página; DeskWarp lo hace al pulsar las teclas. El menú contextual y arrastrar archivos siguen sin funcionar: usa el botón de adjuntar del sitio.
+
 ## [1.0.0] — 2026-12-29
 
 ### Novedades

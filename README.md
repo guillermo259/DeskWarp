@@ -221,6 +221,13 @@ If a WebApp has not finished loading after 25 seconds, the window offers **Reint
 </details>
 
 <details>
+<summary><strong>Pasting images on Linux</strong></summary>
+
+WebKitGTK versions before 2.54 do not pass copied images to web pages. DeskWarp does it for them when you press `Ctrl+V`, so a page only receives the clipboard when you ask for it. Pasting from the right-click menu and dragging files into a window do not work on those versions: use the site's attach button.
+
+</details>
+
+<details>
 <summary><strong>Using less memory</strong></summary>
 
 For a single WebApp, use its shortcut: the dashboard is never loaded. When you open a WebApp from the dashboard, the dashboard closes. To keep it open, turn off **Cerrar panel al abrir una WebApp** in the bottom bar.
